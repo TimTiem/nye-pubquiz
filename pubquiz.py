@@ -345,7 +345,7 @@ def standings():
 
 
 def nonsense(r):
-    """Every wrong answer of a round, typed ones first: the candidates for the Golden Nonsense."""
+    """Every wrong answer of a round, typed ones first: the candidates for "So wrong it's right"."""
     out = []
     for i, q in enumerate(G["quiz"]["rounds"][r]["questions"]):
         ok = correct(r, i)
@@ -413,7 +413,7 @@ def awards():
     gold = [G["gold"][k] for k in sorted(G["gold"]) if G["gold"][k]["team"] in G["teams"]]
     if gold:
         top, who = best({t: sum(1 for g in gold if g["team"] == t) for t in G["teams"]})
-        give("Golden Nonsense", who, "\u201c%s\u201d" % [g["text"] for g in gold if g["team"] in who][-1])
+        give("So Wrong It\u2019s Right", who, "\u201c%s\u201d" % [g["text"] for g in gold if g["team"] in who][-1])
 
     runs = {}
     for t in G["teams"]:
@@ -1166,7 +1166,7 @@ const plate=ball(51,98,1)+ball(112,98,-1)+ball(81,48,1)+'<path d="M6 127Q82 137 
 const glass=(x,y,a)=>`<g transform="translate(${x} ${y}) rotate(${a})"><path d="M-12-56L12-56C12-26 10-8 0-2C-10-8-12-26-12-56Z" fill="#e2b655"/><g fill="#0a0908"><circle cx="-3" cy="-18" r="1.7"/><circle cx="4" cy="-30" r="2"/><circle cx="-4" cy="-42" r="1.6"/><circle cx="3" cy="-49" r="1.2"/></g><path d="M-15-78C-17-34-14-6 0 2C14-6 17-34 15-78M0 2V54M-16 58Q0 50 16 58" fill="none" stroke="#f7f0e1" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></g>`;
 const picture=(w,h,body)=>`<svg class="art" viewBox="0 0 ${w} ${h}" aria-hidden="true">${body}</svg>`;
 const oliebollen=picture(164,136,plate),treats=picture(222,142,plate+glass(196,80.5,0)),toast=picture(150,170,glass(36.5,108,17)+glass(113.5,108,-17)+'<path d="M75 20V7M61 23L53 12M89 23L97 12" stroke="#e2b655" stroke-width="3" stroke-linecap="round"/>');
-const RULES=['The Quizmaster is always right.','Bribery is legal, once.','The Golden Nonsense.','No phones for searching.'];
+const RULES=['The Quizmaster is always right.','Bribery is legal – if creative.','So wrong it’s right.','No phones.'];
 const rulesList='<ol class="rules">'+RULES.map((r,i)=>`<li><i>${i+1}</i><b>${r}</b></li>`).join('')+'</ol>';
 /* How far along we are: a dash per question, grouped per round. */
 function track(){
@@ -1399,7 +1399,7 @@ function table(t){
   const fin=S.phase==='final',top=S.teams.filter(x=>x.rank===1),win=t.rank===1;
   m.innerHTML=(fin?`<div><h1>${win?(top.length>1?'Shared first place!':'You won!'):esc(top.map(x=>x.name).join(' & '))+(top.length>1?' win':' wins')}</h1></div>`:`<p>After round ${S.round+1}</p>`)+
   `<div class="rank"><span class="big">${nth(t.rank)}</span><span><b>${pts(num(t.total)==='1'?1:+num(t.total))}</b>${fin?'':`<br><span class="soft">+${num(t.total-t.before)} this round</span>`}</span>${fin?win?toast:oliebollen:''}</div>
-  <ul class="table">${S.teams.map(x=>`<li class="${x.id===S.you?'me':''}"><span>${x.rank}</span><span>${esc(x.name)}</span><span class="g">${fin?x.avg==null?'':x.avg.toFixed(1)+' s avg':'+'+num(x.total-x.before)}</span><span class="t">${num(x.total)}</span></li>`).join('')}</ul>${fin?`<ul class="awards">${awardList()}</ul><p class="cheers">Happy New Year!</p>`:(S.gold?`<p>Golden Nonsense: “${esc(S.gold.text)}” by <b>${esc(S.gold.name)}</b>, +1</p>`:'')}`;
+  <ul class="table">${S.teams.map(x=>`<li class="${x.id===S.you?'me':''}"><span>${x.rank}</span><span>${esc(x.name)}</span><span class="g">${fin?x.avg==null?'':x.avg.toFixed(1)+' s avg':'+'+num(x.total-x.before)}</span><span class="t">${num(x.total)}</span></li>`).join('')}</ul>${fin?`<ul class="awards">${awardList()}</ul><p class="cheers">Happy New Year!</p>`:(S.gold?`<p>So wrong it’s right: “${esc(S.gold.text)}” by <b>${esc(S.gold.name)}</b>, +1</p>`:'')}`;
 }
 setInterval(()=>{
   if(!S||S.phase!=='q'||built==='join')return;
@@ -1571,7 +1571,7 @@ body{display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
 <footer id="bar">
 <button id="bBack" type="button">Back</button><button id="bPause" type="button">Pause</button><button id="bMore" type="button">+15 s</button><button id="bEnd" type="button">End quiz</button>
 <span id="say" aria-live="polite"></span>
-<button id="bGold" type="button">Golden Nonsense</button><button id="bPanel" type="button">Teams and settings</button><button id="bNext" type="button" class="go">Start</button></footer>
+<button id="bGold" type="button">So wrong it’s right</button><button id="bPanel" type="button">Teams and settings</button><button id="bNext" type="button" class="go">Start</button></footer>
 <aside id="panel" hidden aria-label="Teams and settings"></aside>
 <script>/* qrcode-generator, (c) Kazuhiko Arase, MIT licence */
 var qrcode=(function(){var P=function(x,w){var g=236,l=17,n=x,s=O[w],t=null,r=0,h=null,i=[],v={},_=function(a,f){r=n*4+17,t=(function(e){for(var u=new Array(e),o=0;o<e;o+=1){u[o]=new Array(e);for(var d=0;d<e;d+=1)u[o][d]=null}return u})(r),B(0,0),B(r-7,0),B(0,r-7),E(),T(),m(a,f),n>=7&&N(a),h==null&&(h=nr(n,s,i)),U(h,f)},B=function(a,f){for(var e=-1;e<=7;e+=1)if(!(a+e<=-1||r<=a+e))for(var u=-1;u<=7;u+=1)f+u<=-1||r<=f+u||(0<=e&&e<=6&&(u==0||u==6)||0<=u&&u<=6&&(e==0||e==6)||2<=e&&e<=4&&2<=u&&u<=4?t[a+e][f+u]=!0:t[a+e][f+u]=!1)},y=function(){for(var a=0,f=0,e=0;e<8;e+=1){_(!0,e);var u=k.getLostPoint(v);(e==0||a>u)&&(a=u,f=e)}return f},T=function(){for(var a=8;a<r-8;a+=1)t[a][6]==null&&(t[a][6]=a%2==0);for(var f=8;f<r-8;f+=1)t[6][f]==null&&(t[6][f]=f%2==0)},E=function(){for(var a=k.getPatternPosition(n),f=0;f<a.length;f+=1)for(var e=0;e<a.length;e+=1){var u=a[f],o=a[e];if(t[u][o]==null)for(var d=-2;d<=2;d+=1)for(var c=-2;c<=2;c+=1)d==-2||d==2||c==-2||c==2||d==0&&c==0?t[u+d][o+c]=!0:t[u+d][o+c]=!1}},N=function(a){for(var f=k.getBCHTypeNumber(n),e=0;e<18;e+=1){var u=!a&&(f>>e&1)==1;t[Math.floor(e/3)][e%3+r-8-3]=u}for(var e=0;e<18;e+=1){var u=!a&&(f>>e&1)==1;t[e%3+r-8-3][Math.floor(e/3)]=u}},m=function(a,f){for(var e=s<<3|f,u=k.getBCHTypeInfo(e),o=0;o<15;o+=1){var d=!a&&(u>>o&1)==1;o<6?t[o][8]=d:o<8?t[o+1][8]=d:t[r-15+o][8]=d}for(var o=0;o<15;o+=1){var d=!a&&(u>>o&1)==1;o<8?t[8][r-o-1]=d:o<9?t[8][15-o-1+1]=d:t[8][15-o-1]=d}t[r-8][8]=!a},U=function(a,f){for(var e=-1,u=r-1,o=7,d=0,c=k.getMaskFunction(f),p=r-1;p>0;p-=2)for(p==6&&(p-=1);;){for(var b=0;b<2;b+=1)if(t[u][p-b]==null){var C=!1;d<a.length&&(C=(a[d]>>>o&1)==1);var A=c(u,p-b);A&&(C=!C),t[u][p-b]=C,o-=1,o==-1&&(d+=1,o=7)}if(u+=e,u<0||r<=u){u-=e,e=-e;break}}},H=function(a,f){for(var e=0,u=0,o=0,d=new Array(f.length),c=new Array(f.length),p=0;p<f.length;p+=1){var b=f[p].dataCount,C=f[p].totalCount-b;u=Math.max(u,b),o=Math.max(o,C),d[p]=new Array(b);for(var A=0;A<d[p].length;A+=1)d[p][A]=255&a.getBuffer()[A+e];e+=b;var R=k.getErrorCorrectPolynomial(C),I=K(d[p],R.getLength()-1),S=I.mod(R);c[p]=new Array(R.getLength()-1);for(var A=0;A<c[p].length;A+=1){var X=A+S.getLength()-c[p].length;c[p][A]=X>=0?S.getAt(X):0}}for(var Z=0,A=0;A<f.length;A+=1)Z+=f[A].totalCount;for(var J=new Array(Z),Q=0,A=0;A<u;A+=1)for(var p=0;p<f.length;p+=1)A<d[p].length&&(J[Q]=d[p][A],Q+=1);for(var A=0;A<o;A+=1)for(var p=0;p<f.length;p+=1)A<c[p].length&&(J[Q]=c[p][A],Q+=1);return J},nr=function(a,f,e){for(var u=Y.getRSBlocks(a,f),o=G(),d=0;d<e.length;d+=1){var c=e[d];o.put(c.getMode(),4),o.put(c.getLength(),k.getLengthInBits(c.getMode(),a)),c.write(o)}for(var p=0,d=0;d<u.length;d+=1)p+=u[d].dataCount;if(o.getLengthInBits()>p*8)throw"code length overflow. ("+o.getLengthInBits()+">"+p*8+")";for(o.getLengthInBits()+4<=p*8&&o.put(0,4);o.getLengthInBits()%8!=0;)o.putBit(!1);for(;!(o.getLengthInBits()>=p*8||(o.put(g,8),o.getLengthInBits()>=p*8));)o.put(l,8);return H(o,u)};v.addData=function(a,f){f=f||"Byte";var e=null;switch(f){case"Numeric":e=$(a);break;case"Alphanumeric":e=W(a);break;case"Byte":e=V(a);break;case"Kanji":e=q(a);break;default:throw"mode:"+f}i.push(e),h=null},v.isDark=function(a,f){if(a<0||r<=a||f<0||r<=f)throw a+","+f;return t[a][f]},v.getModuleCount=function(){return r},v.make=function(){if(n<1){for(var a=1;a<40;a++){for(var f=Y.getRSBlocks(a,s),e=G(),u=0;u<i.length;u++){var o=i[u];e.put(o.getMode(),4),e.put(o.getLength(),k.getLengthInBits(o.getMode(),a)),o.write(e)}for(var d=0,u=0;u<f.length;u++)d+=f[u].dataCount;if(e.getLengthInBits()<=d*8)break}n=a}_(!1,y())},v.createTableTag=function(a,f){a=a||2,f=typeof f=="undefined"?a*4:f;var e="";e+='<table style="',e+=" border-width: 0px; border-style: none;",e+=" border-collapse: collapse;",e+=" padding: 0px; margin: "+f+"px;",e+='">',e+="<tbody>";for(var u=0;u<v.getModuleCount();u+=1){e+="<tr>";for(var o=0;o<v.getModuleCount();o+=1)e+='<td style="',e+=" border-width: 0px; border-style: none;",e+=" border-collapse: collapse;",e+=" padding: 0px; margin: 0px;",e+=" width: "+a+"px;",e+=" height: "+a+"px;",e+=" background-color: ",e+=v.isDark(u,o)?"#000000":"#ffffff",e+=";",e+='"/>';e+="</tr>"}return e+="</tbody>",e+="</table>",e},v.createSvgTag=function(a,f,e,u){var o={};typeof arguments[0]=="object"&&(o=arguments[0],a=o.cellSize,f=o.margin,e=o.alt,u=o.title),a=a||2,f=typeof f=="undefined"?a*4:f,e=typeof e=="string"?{text:e}:e||{},e.text=e.text||null,e.id=e.text?e.id||"qrcode-description":null,u=typeof u=="string"?{text:u}:u||{},u.text=u.text||null,u.id=u.text?u.id||"qrcode-title":null;var d=v.getModuleCount()*a+f*2,c,p,b,C,A="",R;for(R="l"+a+",0 0,"+a+" -"+a+",0 0,-"+a+"z ",A+='<svg version="1.1" xmlns="http://www.w3.org/2000/svg"',A+=o.scalable?"":' width="'+d+'px" height="'+d+'px"',A+=' viewBox="0 0 '+d+" "+d+'" ',A+=' preserveAspectRatio="xMinYMin meet"',A+=u.text||e.text?' role="img" aria-labelledby="'+F([u.id,e.id].join(" ").trim())+'"':"",A+=">",A+=u.text?'<title id="'+F(u.id)+'">'+F(u.text)+"</title>":"",A+=e.text?'<description id="'+F(e.id)+'">'+F(e.text)+"</description>":"",A+='<rect width="100%" height="100%" fill="white" cx="0" cy="0"/>',A+='<path d="',b=0;b<v.getModuleCount();b+=1)for(C=b*a+f,c=0;c<v.getModuleCount();c+=1)v.isDark(b,c)&&(p=c*a+f,A+="M"+p+","+C+R);return A+='" stroke="transparent" fill="black"/>',A+="</svg>",A},v.createDataURL=function(a,f){a=a||2,f=typeof f=="undefined"?a*4:f;var e=v.getModuleCount()*a+f*2,u=f,o=e-f;return er(e,e,function(d,c){if(u<=d&&d<o&&u<=c&&c<o){var p=Math.floor((d-u)/a),b=Math.floor((c-u)/a);return v.isDark(b,p)?0:1}else return 1})},v.createImgTag=function(a,f,e){a=a||2,f=typeof f=="undefined"?a*4:f;var u=v.getModuleCount()*a+f*2,o="";return o+="<img",o+=' src="',o+=v.createDataURL(a,f),o+='"',o+=' width="',o+=u,o+='"',o+=' height="',o+=u,o+='"',e&&(o+=' alt="',o+=F(e),o+='"'),o+="/>",o};var F=function(a){for(var f="",e=0;e<a.length;e+=1){var u=a.charAt(e);switch(u){case"<":f+="&lt;";break;case">":f+="&gt;";break;case"&":f+="&amp;";break;case'"':f+="&quot;";break;default:f+=u;break}}return f},ar=function(a){var f=1;a=typeof a=="undefined"?f*2:a;var e=v.getModuleCount()*f+a*2,u=a,o=e-a,d,c,p,b,C,A={"\u2588\u2588":"\u2588","\u2588 ":"\u2580"," \u2588":"\u2584","  ":" "},R={"\u2588\u2588":"\u2580","\u2588 ":"\u2580"," \u2588":" ","  ":" "},I="";for(d=0;d<e;d+=2){for(p=Math.floor((d-u)/f),b=Math.floor((d+1-u)/f),c=0;c<e;c+=1)C="\u2588",u<=c&&c<o&&u<=d&&d<o&&v.isDark(p,Math.floor((c-u)/f))&&(C=" "),u<=c&&c<o&&u<=d+1&&d+1<o&&v.isDark(b,Math.floor((c-u)/f))?C+=" ":C+="\u2588",I+=a<1&&d+1>=o?R[C]:A[C];I+=`
@@ -1692,7 +1692,7 @@ const patch={
       [...$('marks').querySelectorAll('button')].forEach((b,i)=>b.onclick=()=>cmd('mark',{q:S.qkey,team:T[i].id,ok:!T[i].ok}))}
   },
   scores(){
-    const g=S.gold,h=g?`Golden Nonsense: “${esc(g.text)}” by <b>${esc(g.name)}</b>, +1`:'';if($('gw').dataset.h!==h){$('gw').dataset.h=h;$('gw').innerHTML=h}
+    const g=S.gold,h=g?`So wrong it’s right: “${esc(g.text)}” by <b>${esc(g.name)}</b>, +1`:'';if($('gw').dataset.h!==h){$('gw').dataset.h=h;$('gw').innerHTML=h}
     if($('board').classList.contains('go')){if($('board').children.length!==S.teams.length){built='';render()}else settle()}
   }
 };
@@ -1772,7 +1772,7 @@ function openPanel(){
 /* the funniest wrong answer of the round */
 function openNonsense(){
   const p=$('panel');p.hidden=false;
-  p.innerHTML='<button id="x" type="button">Close</button><h2>Golden Nonsense</h2><p class="hint">Pick the funniest wrong answer of this round. It earns 1 point. Press it again to take it back.</p><div id="gl"></div>';
+  p.innerHTML='<button id="x" type="button">Close</button><h2>So wrong it’s right</h2><p class="hint">Pick the funniest wrong answer of this round. It earns 1 point. Press it again to take it back.</p><div id="gl"></div>';
   $('x').onclick=closePanel;nonsensePanel();$('x').focus();
 }
 function nonsensePanel(){
