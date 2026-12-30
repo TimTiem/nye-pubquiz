@@ -501,9 +501,9 @@ def lock_answers():
 
 def advance():
     s, at = here(), G["step"]
-    if s[0] == "lobby" and not G["teams"]:
-        raise ValueError("No teams yet. Scan the code and enter a team name first.")
     if s[0] == "q" and not G["locked"]:     # call time; the clock locks after the grace period
+        if not G["teams"]:                  # just showing the quiz: no answers to wait for
+            return lock_answers()
         now = time.time()
         if not (G["deadline"] and G["deadline"] <= now):
             G.update(deadline=now, left=None, paused=False)
@@ -512,7 +512,8 @@ def advance():
     if s[0] == "scores" and at == last_scores():
         G["tb"] = bool(G["quiz"]["tiebreak"]) and len(tied_leaders()) > 1
     if s[0] == "lobby":
-        G["started"] = G["started"] or time.time()
+        if not any(G["answers"].values()):      # a run without teams beforehand doesn't count as the start
+            G["started"] = time.time()
     if s[0] != "final":
         enter(at + 1)
 
@@ -1666,7 +1667,7 @@ room.observe(stage);
 const patch={
   final(){            /* stays correct when you change a score, a bribe or a name afterwards */
     const T=S.teams,top=T.filter(t=>t.rank===1).map(t=>t.name).join(' & '),many=T.filter(t=>t.rank===1).length>1,avg=t=>t.avg==null?'':t.avg.toFixed(1)+' s per answer';
-    const parts={fh:esc(top)+(many?' win!':' wins!'),
+    const parts={fh:T.length?esc(top)+(many?' win!':' wins!'):'No teams yet',
       pod:[T[1],T[0],T[2]].map((t,i)=>t?`<div class="p${[2,1,3][i]}"><span class="big">${nth(t.rank)}</span><b>${esc(t.name)}</b><span>${pts(t.total)}${t.crown?', won the tie-break':''}</span><span>${avg(t)}</span></div>`:'<span></span>').join(''),
       rest:T.slice(3).map(t=>`<li><b>${t.rank}</b><span>${esc(t.name)}<small>${avg(t)}</small></span><b>${num(t.total)}</b></li>`).join(''),aw:awardList()};
     $('fh').style.setProperty('--n',top.length);
@@ -1712,7 +1713,7 @@ function render(){
   const inQ=S.phase==='q',open=inQ&&!S.locked;
   $('bNext').textContent=S.phase==='lobby'?'Let the teams in':S.phase==='rules'?'Show the rounds':S.phase==='overview'?'Start the quiz':S.phase==='final'?'Done':S.phase==='intro'?'First question':open?'Lock answers'
     :S.next==='q'?(S.round==='tb'||S.phase==='scores'?'Tie-break':'Next question'):S.next==='reveal'?(inQ?'Show the answers':'Next answer'):S.next==='scores'?'Show the scores':S.next==='intro'?`Start round ${S.round+2}`:'Show the winner';
-  $('bNext').disabled=S.phase==='final'||(S.phase==='lobby'&&!S.teams.length);
+  $('bNext').disabled=S.phase==='final';
   $('bBack').disabled=S.step===0;
   $('bPause').hidden=!(open||S.autoAt);$('bPause').textContent=S.paused?'Resume':'Pause';
   $('bMore').hidden=!inQ;$('bMore').textContent=S.locked?'Reopen, 15 s':'+15 s';
