@@ -128,7 +128,7 @@ def clean_quiz(raw):
             if not (isinstance(focus, list) and len(focus) == 2
                     and all(isinstance(x, (int, float)) and not isinstance(x, bool) and 0 <= x <= 100 for x in focus)):
                 raise ValueError(where + ': "focus" must be two numbers from 0 to 100, like [40, 25].')
-            out.update(image=pic, link=link, zoom=zoom, focus=focus, credit=str(src.get("credit", "") or ""))
+            out.update(image=pic, link=link, zoom=zoom, focus=focus, square=src.get("square") is True, credit=str(src.get("credit", "") or ""))
         if "options" in src:
             opts = [str(o) for o in src["options"]] if isinstance(src["options"], list) else []
             if not 2 <= len(opts) <= 6:
@@ -622,7 +622,7 @@ def shared():
                       "options": q.get("options"), "unit": q.get("unit", "")})
         if q.get("image"):
             out["q"].update(image=q["image"], link=q.get("link", ""), credit=q["credit"] if s[0] == "reveal" else "",
-                            zoom=q["zoom"] if s[0] == "q" else 1, focus=q["focus"])
+                            zoom=q["zoom"] if s[0] == "q" else 1, focus=q["focus"], square=q.get("square", False))
         if s[0] == "q":
             out.update(deadline=G["deadline"], secs=G["secs"], locked=G["locked"], hurried=G["hurried"])
             for t in out["teams"]:
@@ -1138,7 +1138,7 @@ function picFail(im){
 const pic=q=>{
   if(!q.image)return '';
   const z=q.zoom||1,at=c=>z>1?Math.min(100,Math.max(0,(c-50/z)/(1-1/z))).toFixed(1):50;
-  return `<figure class="pic${S.phase==='q'?'':' all'}"><img src="${esc(q.image)}" alt="" data-link="${esc(q.link||'')}" style="transform:scale(${z});transform-origin:${at(q.focus[0])}% ${at(q.focus[1])}%" onerror="picFail(this)"><figcaption>${esc(q.credit||'')}</figcaption></figure>`};
+  return `<figure class="pic${q.square?' sq':''}${S.phase==='q'?'':' all'}"><img src="${esc(q.image)}" alt="" data-link="${esc(q.link||'')}" style="transform:scale(${z});transform-origin:${at(q.focus[0])}% ${at(q.focus[1])}%" onerror="picFail(this)"><figcaption>${esc(q.credit||'')}</figcaption></figure>`};
 const letter=i=>'ABCDEF'[i];
 const plural=(n,w)=>n+' '+w+(n===1?'':'s');
 const num=n=>Number.isInteger(n)?String(n):String(+n.toFixed(2));
@@ -1252,7 +1252,7 @@ input::placeholder{color:#6f6654;font-weight:500}
 .stack{display:grid;gap:10px}
 .err{background:var(--red);border-radius:.3rem;padding:12px 14px}
 .head{display:grid;grid-template-columns:1fr 84px;gap:14px;align-items:center}
-.pic{position:relative;overflow:hidden;aspect-ratio:4/3;border-radius:.6rem;background:#0008;margin:0}
+.pic{position:relative;overflow:hidden;aspect-ratio:4/3;border-radius:.6rem;background:#0008;margin:0}.pic.sq{aspect-ratio:1}
 .pic img{display:block;width:100%;height:100%;object-fit:cover}.pic.all img{object-fit:contain}
 .pic figcaption{position:absolute;right:0;bottom:0;padding:.2em .6em;background:#000a;font-size:.8rem;border-radius:.6rem 0 0 0}.pic figcaption:empty{display:none}
 .pic.gone::after{content:"The picture did not load. Check the internet connection.";position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:1rem}
@@ -1480,12 +1480,12 @@ body{display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
 .opts li{display:grid;grid-template-columns:3.4rem 1fr;align-items:baseline;font-size:calc(2.5rem - var(--s)*1.1rem);font-weight:600;line-height:1.2}
 .opts i{font-style:normal;color:var(--gold)}
 .type{margin-top:2rem;font-size:1.6rem}
-.pic{position:relative;overflow:hidden;aspect-ratio:4/3;border-radius:.6rem;background:#0008;margin:0}
+.pic{position:relative;overflow:hidden;aspect-ratio:4/3;border-radius:.6rem;background:#0008;margin:0}.pic.sq{aspect-ratio:1}
 .pic img{display:block;width:100%;height:100%;object-fit:cover}.pic.all img{object-fit:contain}
 .pic figcaption{position:absolute;right:0;bottom:0;padding:.2em .6em;background:#000a;font-size:.8rem;border-radius:.6rem 0 0 0}.pic figcaption:empty{display:none}
 .pic.gone::after{content:"The picture did not load. Check the internet connection.";position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:1rem}
 .haspic{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 3rem;align-items:center;--long:1.6!important}
-.haspic .pic{height:min(54vh,34vw)}.haspic .qt{font-size:clamp(1.5rem,calc(2.25*var(--u)),2.8rem);line-height:1.15}
+.haspic .pic{height:min(40vh,25.5vw)}.haspic .sq{height:min(48vh,27vw)}.haspic .qt{font-size:clamp(1.5rem,calc(2.25*var(--u)),2.8rem);line-height:1.15}
 .haspic .opts{grid-template-columns:1fr;gap:.7rem;margin-top:1.4rem}.haspic .opts li{font-size:clamp(1.3rem,calc(1.75*var(--u)),2rem)}
 .rev .pic{height:min(35vh,34vw);max-width:100%;margin-bottom:1.4rem;animation:show .5s both}.rev .pic~h1{font-size:clamp(1.3rem,calc(1.9*var(--u)),2.2rem)}.rev .pic~.ans{margin-top:1.2rem}.rev .pic~.ans .big{font-size:clamp(1.8rem,calc(4.2*var(--u)),4.6rem)}
 .q aside{align-self:center;text-align:center;font-size:1.3rem;font-weight:700}.q aside p{margin-top:1rem;min-height:1.4em}
@@ -1563,7 +1563,7 @@ body{display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
   .lobby,.intro,.rev,.final,.q{grid-template:none;height:auto;gap:1.4rem}.house,.over{height:auto}.over ol{grid-template-columns:1fr;gap:1.1rem}.over li{display:grid;grid-template-columns:4.4rem 1fr;gap:1.1rem;align-items:center}.over .dial,.over.two .dial{width:100%;margin:0}.over p{display:grid;grid-template-columns:1.8rem 1fr;align-items:baseline}.over i,.over b{font-size:1.35rem;margin:0}.over span{grid-column:2;font-size:1.1rem}.house h1,.over h1{font-size:2.4rem}.house,.over{gap:1.6rem}.house .rules{gap:1.2rem}.house .rules li{font-size:1.35rem}
   .pod{height:20rem;flex:none}.awards{grid-auto-flow:row}#panel .t{grid-template-columns:repeat(4,auto) 1fr;margin-bottom:.9rem}#panel .t input{grid-column:1/-1}#panel .t .hint{align-self:center;text-align:right}
   .lobby .face{width:min(78vw,340px);margin:auto}.lobby .art{display:none}.side .art{flex:none;height:9rem}.intro>div:first-child{width:50vw;margin:auto}
-  .q aside{width:44vw;margin:auto;order:-1}.opts{grid-template-columns:1fr}.haspic{display:block}.haspic .pic,.rev .pic{height:auto;width:100%;margin-bottom:1rem}
+  .q aside{width:44vw;margin:auto;order:-1}.opts{grid-template-columns:1fr}.haspic{display:block}.haspic .pic,.rev .pic{height:auto;width:100%;margin-bottom:1rem}.haspic .sq,.rev .sq{width:75%}
   #here{flex-basis:100%}.track{flex-wrap:wrap;gap:.3rem}.track div{width:100%}
   .marks button{height:3.6rem;font-size:1rem}.board li{grid-template-columns:1.8rem minmax(0,1fr) 2.2rem 2.6rem;gap:.5rem;font-size:1rem}.board .nm{width:100%}.board .fill{inset:auto 0 0;height:4px}.board{height:calc(var(--h)*var(--n));--h:3rem}
   #bar{position:sticky;bottom:0;flex-wrap:wrap;padding:.7rem}#say{flex-basis:100%;order:-1}#say:empty{display:none}#bar .go{flex:1 0 auto;min-height:3.6rem;padding:0 1rem}
