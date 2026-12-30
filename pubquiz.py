@@ -739,6 +739,8 @@ def restore(d):
     at, old = float(d.get("at") or 0), d.get("game")
     if not HOSTED or not WIPED["blank"] or WIPED["touched"] or at <= WIPED["restored"] or not isinstance(old, dict):
         return {"ok": False}
+    if old["quiz"].get("dummy") and not G["quiz"].get("dummy"):     # a test game never replaces the real questions
+        return {"ok": False}
     old = copy.deepcopy(old)
     late = {} if WIPED["restored"] else dict(G["teams"])
     G["settings"].update({k: v for k, v in old["settings"].items() if k in G["settings"]})
