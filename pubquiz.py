@@ -258,7 +258,7 @@ def fresh(quiz, keep=None):
 
 
 def steps():
-    out = [("lobby",), ("rules",)]
+    out = [("lobby",), ("rules",), ("overview",)]
     for r, rd in enumerate(G["quiz"]["rounds"]):
         n = range(len(rd["questions"]))
         out += [("intro", r)] + [("q", r, i) for i in n] + [("reveal", r, i) for i in n] + [("scores", r)]
@@ -339,8 +339,8 @@ def standings():
     rank, prev = ranks(now, True), ranks(before, False)
     count = phones()
     rows = [{"id": t, "name": d["name"], "phones": count.get(t, 0), "total": now[t], "before": before[t],
-             "rank": rank[t], "prev": prev[t], "crown": bool(crown.get(t)), "bribed": bool(d.get("bribe"))}
-            for t, d in G["teams"].items()]
+             "rank": rank[t], "prev": prev[t], "crown": bool(crown.get(t)), "bribed": bool(d.get("bribe")), "no": i}
+            for i, (t, d) in enumerate(G["teams"].items())]
     return rows if s[0] == "lobby" else sorted(rows, key=lambda x: (x["rank"], x["name"].casefold()))
 
 
@@ -577,6 +577,12 @@ def join_url():
     return "http://%s:%d" % (ADDRS[0][1], PORT) if ADDRS else ""
 
 
+def each(rd):
+    """What every question in a round is worth, or None when that differs."""
+    pts = {q["points"] for q in rd["questions"]}
+    return pts.pop() if len(pts) == 1 else None
+
+
 def shared():
     """Everything the screens have in common. Worked out once per change, however many phones ask."""
     if CACHE["v"] == VERSION:
@@ -593,8 +599,9 @@ def shared():
         out["note"] = "" if r == "tb" else rounds[r]["note"]
         out["count"] = 1 if r == "tb" else len(rounds[r]["questions"])
     if s[0] == "intro":
-        pts = {q["points"] for q in rounds[s[1]]["questions"]}
-        out["points"] = pts.pop() if len(pts) == 1 else None
+        out["points"] = each(rounds[s[1]])
+    if s[0] == "overview":
+        out["list"] = [{"name": r["name"], "count": len(r["questions"]), "points": each(r)} for r in rounds]
     if s[0] == "scores":
         gold = G["gold"].get(str(s[1]))
         out["gold"] = dict(gold, name=G["teams"][gold["team"]]["name"]) if gold and gold["team"] in G["teams"] else None
@@ -1109,6 +1116,7 @@ button:disabled{opacity:.45;cursor:default}
 .track i{flex:1;height:3px;background:#3d3628}.track i.done{background:#8a7038}.track i.now{background:var(--gold)}
 .awards h3{font-family:Limelight,Georgia,serif;font-weight:400;color:var(--gold)}.awards b{display:block;overflow-wrap:anywhere}.awards p{color:var(--soft);overflow-wrap:anywhere}
 .dial text{font-weight:700;text-anchor:middle;dominant-baseline:central}
+.tag{flex:none;display:inline-grid;place-items:center;width:1.6em;height:1.6em;border-radius:50%;background:var(--c);border:.17em solid var(--c);color:var(--black);font:700 .7em/1 Josefin,system-ui,sans-serif}.tag.ring{background:none;color:var(--c)}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}'''
 
 COMMON_JS = r'''const $=i=>document.getElementById(i);
@@ -1147,6 +1155,9 @@ function setDial(el,left,total,text){
   el.querySelector('.h').setAttribute('d',`M100 100L${at(a,74)}`);
   const n=el.querySelector('.n');if(n.textContent!==text)n.textContent=text;
 }
+/* Every team keeps one colour all evening. Any two stay apart, also for colour-blind players. From the ninth team on they come back as an open ring. */
+const HUES=['#a57afe','#6ffadb','#f7a3a8','#3c90b8','#8ca507','#f4e300','#b96c7b','#89c4fb'],hue=t=>HUES[t.no%8],ring=t=>t.no%16>7;
+const tag=(t,text='')=>`<i class="tag${ring(t)?' ring':''}" style="--c:${hue(t)}">${text||'&nbsp;'}</i>`;
 const hand=(to,w,c)=>`<path d="M100 100L${to}" stroke="#0a0908" stroke-width="${w+6}" stroke-linecap="round"/><path d="M100 100L${to}" stroke="${c}" stroke-width="${w}" stroke-linecap="round"/>`;
 const hourClock=h=>`<svg class="dial" viewBox="0 0 200 200" aria-hidden="true">${rim}<path d="${wedge(h%12*30,360,76)}" fill="#e2b655"/>${ticks(83,89)}${hand(at(h%12*30,50),9,'#f7f0e1')}${hand('100 26',5,'#c8202f')}<circle cx="100" cy="100" r="8" fill="#f7f0e1"/></svg>`;
 /* The only pictures: a plate of oliebollen and glasses of champagne. Never shown during a question. */
@@ -1172,6 +1183,9 @@ function track(){
     :S.phase==='q'?`Last one of this round, ${all} left in the quiz`:plural(all,'question')+' left in the quiz';
   return `<div class="track"><div aria-hidden="true">${S.plan.map((n,k)=>`<span style="flex:${n}">${Array.from({length:n},(_,i)=>`<i class="${k<r||(k===r&&i<asked)?'done':''}${k===r&&i===at?' now':''}"></i>`).join('')}</span>`).join('')}</div><p>${text}</p></div>`;
 }
+/* The rounds as clocks: each one is an hour closer to midnight, like the clock that opens the round. */
+const toMidnight=()=>`${['','One','Two','Three','Four','Five','Six','Seven','Eight','Nine','Ten'][S.rounds]||S.rounds} round${S.rounds===1?'':'s'} to midnight`;
+const roundList=()=>S.list.map((r,i)=>`<li style="--i:${i}">${hourClock(12-(S.rounds-1-i))}<p><small>Round ${i+1}</small><b>${esc(r.name)}</b><span>${plural(r.count,'question')}${r.points!=null?', '+(plural(+num(r.points),'point')+' each').replace(/ /g,'\u00a0'):''}</span></p></li>`).join('');
 const awardList=()=>S.awards.map((a,i)=>`<li style="--i:${i}" class="${a.teams.includes(S.you)?'me':''}"><h3>${esc(a.title)}</h3><b>${esc(a.who)}</b><p>${esc(a.text)}</p></li>`).join('');
 const players=()=>S.teams.filter(t=>!S.playing||S.playing.includes(t.id)),everyoneIn=()=>players().every(t=>t.in);
 const timeLeft=()=>S.locked?0:S.left!=null?S.left:S.deadline?Math.max(0,S.deadline-now()):null;
@@ -1221,7 +1235,7 @@ html,body{height:100%}
 body{display:flex;flex-direction:column;min-height:100dvh;font-size:17px;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
 #top{display:flex;align-items:center;gap:12px;padding:12px 18px}
 #track .track{padding:0 18px;font-size:13px}#track p{margin-top:5px}
-#top div{flex:1}#top b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#top .tag{font-size:.6em;margin-right:.7em;vertical-align:.02em}#top div{flex:1}#top b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #top span{font-size:14px;color:var(--soft)}
 #top button{background:none;text-decoration:underline;padding:12px 0 12px 12px;font-size:14px;color:var(--soft)}
 #link{background:var(--red);text-align:center;padding:10px;font-weight:700}
@@ -1258,6 +1272,7 @@ input::placeholder{color:#6f6654;font-weight:500}
 .table li{display:grid;grid-template-columns:28px 1fr auto auto;gap:10px;align-items:baseline;padding:11px 0;font-size:19px;border-top:1px solid var(--line)}
 .table li:first-child{border:0}.table li.me{color:var(--gold);font-weight:700}
 .table .g{font-size:14px;opacity:.8}.table .t{font-weight:700;min-width:2ch;text-align:right}
+.rounds{display:grid;gap:18px}.rounds li{display:grid;grid-template-columns:58px 1fr;gap:16px;align-items:center}.rounds b{display:block;font-size:20px;line-height:1.2}.rounds span{color:var(--soft)}.rounds small{display:none}
 .clock{width:min(52vw,210px);margin:0 auto}.wait .art{width:min(58vw,230px);margin:0 auto 14px}
 </style></head><body>
 <div id="top" hidden><div><b id="tname"></b><span id="tinfo"></span></div><button id="leave" type="button">Switch team</button></div>
@@ -1332,8 +1347,8 @@ const pts=n=>plural(n,'point');
 
 function render(){
   const t=mine(),key=S.step+S.phase+(S.qkey||'');
-  $('top').hidden=false;$('tname').textContent=t.name;store.set('name',t.name||'');
-  $('tinfo').textContent=(S.phase==='lobby'||S.phase==='rules'?'':num(t.total)+' pts, '+nth(t.rank)+' · ')+plural(Math.max(1,t.phones),'phone');
+  $('top').hidden=false;$('tname').innerHTML=tag(t)+esc(t.name);store.set('name',t.name||'');
+  $('tinfo').textContent=(['lobby','rules','overview'].includes(S.phase)?'':num(t.total)+' pts, '+nth(t.rank)+' · ')+plural(Math.max(1,t.phones),'phone');
   $('leave').hidden=S.phase==='q'&&!S.locked;
   if(built!==key){built=key;picked=null;sentDraft='';m.innerHTML='';m.className='';(screens[S.phase])(t);scrollTo(0,0)}
   const bar=track();if($('track').dataset.h!==bar){$('track').dataset.h=bar;$('track').innerHTML=bar}
@@ -1345,6 +1360,7 @@ function render(){
 const screens={
   lobby(t){m.className='mid';m.innerHTML=`<div class="wait">${treats}</div><div><p>Welcome,</p><h1 id="wn"></h1></div><p>Good to have you here. Grab a drink and get your teammates to join with the same team name.</p><p class="soft">The quizmaster lets everyone in when all teams are here. This page moves on by itself.</p>`},
   rules(){m.className='mid';m.innerHTML='<h1>House rules</h1>'+rulesList},
+  overview(){m.className='mid';m.innerHTML=`<h1>${toMidnight()}</h1><ol class="rounds">${roundList()}</ol>`},
   intro(){m.className='mid';m.innerHTML=`<div class="clock">${hourClock(12-(S.rounds-1-S.round))}</div><div><p>Round ${S.round+1} of ${S.rounds}</p><h1>${esc(S.roundName)}</h1></div><p>${plural(S.count,'question')}${S.points!=null?', '+pts(S.points)+' each':''}.</p>${S.note?`<p class="soft">${esc(S.note)}</p>`:''}`},
   q(){
     const q=S.q,play=canPlay();
@@ -1440,9 +1456,9 @@ body{display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
 .chips li{font-weight:600;font-size:1.45rem}
 .chips li small{font-weight:500;font-size:1rem;color:var(--soft);margin-left:.5rem}
 .q .chips:has(li:nth-child(8)){gap:.2rem 1.6rem}.q .chips:has(li:nth-child(8)) li{font-size:1.15rem}
-.q .dial{overflow:visible}.beads .new{animation:show .5s both}
-.q .chips i{display:inline-grid;place-items:center;width:1.6em;height:1.6em;margin-right:.5em;border-radius:50%;background:var(--paper);color:var(--black);font:700 .68em/1 Josefin,system-ui,sans-serif;vertical-align:.18em}
-.q .chips li{color:#8d8470}.q .chips li.in{color:var(--gold)}
+.q .dial{overflow:visible}.beads .new{animation:pop .6s both cubic-bezier(.2,.8,.3,1)}@keyframes pop{from{opacity:0;transform:scale(2.4)}}
+.chips .tag{margin-right:.55em;vertical-align:.16em}.lobby .chips .tag{font-size:.5em;vertical-align:.28em}
+.q .chips li{color:#8d8470}.q .chips li:not(.in) .tag{opacity:.45}.q .chips li.in{color:var(--paper)}
 .lobby .chips{margin-top:2.2rem}.lobby .many{gap:.3rem 1.6rem;margin-top:1.4rem}.lobby .many li{font-size:1.15rem}.lobby .many small{font-size:.85rem}
 
 .intro{height:100%;display:grid;grid-template-columns:min(40vw,calc(100vh - 14rem)) minmax(0,1fr);gap:4rem;align-items:center}
@@ -1451,6 +1467,11 @@ body{display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
 
 .house{height:100%;display:grid;align-content:center;gap:2.4rem}.house h1{font-size:clamp(2.6rem,calc(5*var(--u)),5.6rem)}
 .house .rules{display:grid;gap:1.7rem}.house .rules li{grid-template-columns:4.4rem 1fr;font-size:1.75rem;line-height:1.3;max-width:62rem}.house .rules i{font-size:2.6rem}
+
+.over{height:100%;display:grid;align-content:center;gap:clamp(1.4rem,6vh,4.4rem)}.over h1{font-size:clamp(2.6rem,calc(5*var(--u)),5.6rem)}
+.over ol{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:2.4rem clamp(1.4rem,3.4vw,4.4rem)}
+.over li{animation:show .6s both;animation-delay:calc(.3s + var(--i)*.35s)}.over .dial{width:min(100%,32vh);margin-bottom:1.5rem}.over.two .dial{width:min(100%,15vh);margin-bottom:.8rem}
+.over small{display:block;font-size:1.1rem;color:var(--gold)}.over b{display:block;font-size:1.75rem;line-height:1.15;margin:.25rem 0 .5rem;text-wrap:balance}.over span{font-size:1.15rem;color:var(--soft)}
 
 .q{height:100%;display:grid;grid-template:minmax(0,1fr) auto/minmax(0,1fr) min(24vw,38vh);gap:1.6rem 3rem}
 .q .meta{font-size:1.25rem;margin-bottom:.8rem}
@@ -1531,13 +1552,17 @@ body{display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
 
 @media (max-height:480px) and (min-width:761px){   /* a phone on its side */
   #top{min-height:0;padding-top:.8rem}#corner{display:none}#stage{padding-top:.8rem;padding-bottom:.6rem}
-  .score{gap:.6rem}.score>div{display:flex;align-items:baseline;gap:1.4rem}.score h1{flex:none;font-size:1.6rem}#gw{margin:0;min-height:0}.board li{font-size:clamp(1rem,calc(var(--h)*.36),1.35rem)}
+  .score{gap:.6rem}.score>div{display:flex;align-items:baseline;gap:1.4rem}.score h1{flex:none;font-size:1.6rem}#gw{margin:0;min-height:0}.over{gap:.8rem}.over h1{font-size:1.6rem}.over .dial,.over.two .dial{width:min(100%,24vh);margin-bottom:.5rem}.over small{display:none}.over b{font-size:1.1rem;margin:0 0 .2rem}.over span{font-size:.95rem}
+  .q{grid-template:minmax(0,1fr) auto/minmax(0,1fr) 30vh;gap:.4rem 2rem}.q .meta{font-size:1rem;margin-bottom:.2rem}.q .qt,.haspic .qt{font-size:1.3rem}.q aside{font-size:1rem}.q aside p{margin-top:.2rem}
+  .opts,.haspic .opts{grid-template-columns:1fr 1fr;gap:.2rem 1.6rem;margin-top:.5rem}.opts li,.haspic .opts li{font-size:1.15rem;grid-template-columns:1.8rem 1fr}.type{margin-top:.5rem;font-size:1.1rem}.haspic{gap:0 1.4rem}.haspic .pic{height:38vh}
+  .q .chips,.q .chips:has(li:nth-child(8)){gap:.1rem 1.1rem}.q .chips li,.q .chips:has(li:nth-child(8)) li{font-size:.95rem}
+  .board li{font-size:clamp(1rem,calc(var(--h)*.36),1.35rem)}
 }
 @media (max-width:760px){
   html{font-size:15px}body{overflow:auto;height:auto;min-height:100%}
   #top{min-height:0;flex-wrap:wrap;gap:.4rem 1rem;padding:1rem 1.2rem 0}#bar #bBack{margin:0}#corner{display:none}
   #stage{padding:1.2rem;overflow:visible}
-  .lobby,.intro,.rev,.final,.q{grid-template:none;height:auto;gap:1.4rem}.house{height:auto}.house .rules li{grid-template-columns:2.6rem 1fr;font-size:1.25rem}.house .rules i{font-size:1.8rem}
+  .lobby,.intro,.rev,.final,.q{grid-template:none;height:auto;gap:1.4rem}.house,.over{height:auto}.over ol{grid-template-columns:1fr;gap:1.1rem}.over li{display:grid;grid-template-columns:4.4rem 1fr;gap:1.1rem;align-items:center}.over .dial,.over.two .dial{width:100%;margin:0}.over b{font-size:1.35rem;margin:0 0 .15rem}.over small{display:none}.over h1{font-size:1.65rem}.house .rules li{grid-template-columns:2.6rem 1fr;font-size:1.25rem}.house .rules i{font-size:1.8rem}
   .pod{height:20rem;flex:none}.awards{grid-auto-flow:row}#panel .t{grid-template-columns:repeat(4,auto) 1fr;margin-bottom:.9rem}#panel .t input{grid-column:1/-1}#panel .t .hint{align-self:center;text-align:right}
   .lobby .face{width:min(78vw,340px);margin:auto}.lobby .art{display:none}.side .art{flex:none;height:9rem}.intro>div:first-child{width:50vw;margin:auto}
   .q aside{width:44vw;margin:auto;order:-1}.opts{grid-template-columns:1fr}.haspic{display:block}.haspic .pic,.rev .pic{height:auto;width:100%;margin-bottom:1rem}
@@ -1597,16 +1622,17 @@ const cheer=()=>[392,523,659,784,1046].forEach((f,i)=>beep(f,.7,.16,'triangle',i
 
 /* ---------- screens ---------- */
 const face=u=>`<div class="face"><svg class="dial" viewBox="0 0 200 200" aria-hidden="true">${rim}${ticks(84,90)}</svg>${qr(u)}</div>`;
-/* A numbered bead per team on the rim, where the hand was when they answered. Close ones slide apart so each stays readable. */
+/* A bead per team on the rim, where the hand was when they answered: the team's colour, with the order inside. Close ones slide apart so each stays readable. */
 function beads(T,nr,fresh){
   const B=T.filter(t=>nr[t.id]).sort((a,b)=>a.at-b.at||nr[a.id]-nr[b.id]),A=[];
   B.forEach((t,i)=>A.push(Math.max(t.at*360,i?A[i-1]+11:5)));
   for(let i=A.length-1,top=355;i>=0;i--,top-=11)A[i]=Math.min(A[i],top);
-  return B.map((t,i)=>`<g transform="translate(${at(A[i],97.5)})"><g class="${fresh.includes(t.id)?'new':''}"><circle r="9" fill="#f7f0e1" stroke="#0a0908" stroke-width="2"/><text y=".8" font-size="11" fill="#0a0908">${nr[t.id]}</text></g></g>`).join('');
+  return B.map((t,i)=>`<g transform="translate(${at(A[i],97.5)})"><g class="${fresh.includes(t.id)?'new':''}"><circle r="10.5" fill="#0a0908"/><circle r="8" fill="${ring(t)?'#0a0908':hue(t)}" stroke="${hue(t)}" stroke-width="2"/><text y=".8" font-size="11" fill="${ring(t)?hue(t):'#0a0908'}">${nr[t.id]}</text></g></g>`).join('');
 }
 const screens={
   lobby(){stage.innerHTML=`<div class="lobby"><div id="lf"></div><div>${treats}<h1>${esc(S.title)}</h1><p class="how">Scan with your phone and type your team name. Same name means same team.</p><p class="url" id="lu"></p><ul class="chips" id="chips"></ul></div></div>`},
   rules(){stage.innerHTML='<div class="house"><h1>House rules</h1>'+rulesList+'</div>'},
+  overview(){const two=S.rounds>6;stage.innerHTML=`<div class="over${two?' two':''}" style="--n:${two?Math.ceil(S.rounds/2):S.rounds}"><h1>${toMidnight()}</h1><ol>${roundList()}</ol></div>`},
   intro(){stage.innerHTML=`<div class="intro"><div>${hourClock(12-(S.rounds-1-S.round))}</div><div><p class="meta">Round ${S.round+1} of ${S.rounds}</p><h1 style="--n:${S.roundName.length}">${esc(S.roundName)}</h1><p style="margin-top:1.4rem">${plural(S.count,'question')}${S.points!=null?', '+pts(S.points)+' each':''}</p>${S.note?`<p class="soft">${esc(S.note)}</p>`:''}</div></div>`},
   q(){
     const q=S.q;lastTick=99;heard=null;
@@ -1657,12 +1683,12 @@ const patch={
   lobby(){
     if($('lf').dataset.u!==S.url){$('lf').dataset.u=S.url;$('lf').innerHTML=S.url?face(S.url):'<p class="none">This laptop has no Wi-Fi address yet. Connect it to the same Wi-Fi as the phones, or turn off the VPN. The code appears by itself.</p>';$('lu').textContent=S.url?bare(S.url):''}
     $('chips').classList.toggle('many',S.teams.length>8);
-    list($('chips'),t=>`<li>${esc(t.name)}<small>${plural(t.phones,'phone')}</small></li>`);
+    list($('chips'),t=>`<li>${tag(t)}${esc(t.name)}<small>${plural(t.phones,'phone')}</small></li>`);
   },
   q(){
     const P=players(),ids=P.filter(t=>t.in).map(t=>t.id),n=ids.length,fresh=heard?ids.filter(i=>!heard.includes(i)):[],nr={};
     P.filter(t=>t.at!=null).sort((a,b)=>a.took-b.took||a.at-b.at).forEach((t,i)=>nr[t.id]=i+1);
-    list($('chips'),t=>`<li class="${t.in?'in':''}">${nr[t.id]?`<i>${nr[t.id]}</i>`:''}${esc(t.name)}</li>`,P);
+    list($('chips'),t=>`<li class="${t.in?'in':''}">${tag(t,nr[t.id]||'')}${esc(t.name)}</li>`,P);
     const g=stage.querySelector('.beads'),h=beads(P,nr,[]);if(g.dataset.h!==h){g.dataset.h=h;g.innerHTML=beads(P,nr,fresh)}
     if(fresh.length)pling();heard=ids;
     $('qs').textContent=n===P.length&&n?'Everyone’s in':S.locked?'Time’s up':S.paused?'Paused':n+' of '+plural(P.length,'team')+' in';
@@ -1692,7 +1718,7 @@ function render(){
   if(S.phase==='q'&&S.locked&&!wasLocked)bell(everyoneIn()?.4:0);
   stage.dataset.locked=S.locked?'1':'';
   const inQ=S.phase==='q',open=inQ&&!S.locked;
-  $('bNext').textContent=S.phase==='lobby'?'Let the teams in':S.phase==='rules'?'Start the quiz':S.phase==='final'?'Done':S.phase==='intro'?'First question':open?'Lock answers'
+  $('bNext').textContent=S.phase==='lobby'?'Let the teams in':S.phase==='rules'?'Show the rounds':S.phase==='overview'?'Start the quiz':S.phase==='final'?'Done':S.phase==='intro'?'First question':open?'Lock answers'
     :S.next==='q'?(S.round==='tb'||S.phase==='scores'?'Tie-break':'Next question'):S.next==='reveal'?(inQ?'Show the answers':'Next answer'):S.next==='scores'?'Show the scores':S.next==='intro'?`Start round ${S.round+2}`:'Show the winner';
   $('bNext').disabled=S.phase==='final'||(S.phase==='lobby'&&!S.teams.length);
   $('bBack').disabled=S.step===0;
