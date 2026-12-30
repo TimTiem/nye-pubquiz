@@ -853,7 +853,7 @@ class Handler(BaseHTTPRequestHandler):
         if u.path.startswith("/font/") and u.path[6:] in FONTS:
             return self.send(base64.b64decode(FONTS[u.path[6:]]), "font/woff2", cache="max-age=86400")
         if u.path == "/api/ping":
-            return self.send({"app": "pubquiz"})
+            return self.send({"app": "pubquiz", "version": os.environ.get("RENDER_GIT_COMMIT", "")[:7]})
         if u.path == "/api/teams":
             with COND:
                 return self.send({"title": G["quiz"]["title"], "teams": [t["name"] for t in G["teams"].values()]})
