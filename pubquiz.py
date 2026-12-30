@@ -647,12 +647,13 @@ def view(team=None):
             out["mine"] = {"raw": given.get(team), "text": show_answer(q, given.get(team)), "ok": marks.get(team)}
         elif s[0] == "reveal":
             out["teams"] = [dict(t, given=show_answer(q, given.get(t["id"])), ok=marks.get(t["id"])) for t in base["teams"]]
+    all_steps = steps()
+    if s[0] in ("intro", "q"):      # pictures to fetch in advance: the rest of the round for the big screen, only the next one for a phone
+        ahead = [question_at(x[1], x[2]) for x in all_steps[G["step"] + 1:] if x[0] == "q" and x[1] == s[1]]
+        out["pics"] = [q["image"] for q in (ahead[:1] if team else ahead) if q.get("image")]
     if team:
         out["you"] = team
         return out
-    all_steps = steps()
-    if s[0] == "intro":     # let the big screen fetch this round's pictures in advance
-        out["pics"] = [q["image"] for q in G["quiz"]["rounds"][s[1]]["questions"] if q.get("image")]
     out.update(settings=G["settings"], url=join_url(), addrs=ADDRS, port=PORT, hosted=HOSTED,
                next=all_steps[G["step"] + 1][0] if G["step"] + 1 < len(all_steps) else None,
                lastScores=s[0] == "scores" and G["step"] == last_scores(), autoAt=G["autoAt"],
@@ -1144,6 +1145,14 @@ const plural=(n,w)=>n+' '+w+(n===1?'':'s');
 const num=n=>Number.isInteger(n)?String(n):String(+n.toFixed(2));
 const nth=n=>n+(n%100>10&&n%100<14?'th':['th','st','nd','rd'][n%10]||'th');
 let S=null,offset=0;
+// Fetches the pictures of the next questions, one at a time and in order, so they never hold up a click.
+// Phones first wait a random moment, so that they don't all ask at once.
+const got={};let queue=Promise.resolve();
+const ahead=wait=>(S.pics||[]).forEach(u=>{
+  if(got[u])return;
+  const im=got[u]=new Image();
+  queue=queue.then(()=>new Promise(r=>setTimeout(r,Math.random()*wait))).then(()=>{im.src=u;return im.decode()}).catch(()=>{});
+});
 const now=()=>Date.now()/1000+offset;
 
 /* A clock face. As a timer, the hand sweeps towards 12 and the gold part is the time left. It turns red for the last five seconds. */
@@ -1347,6 +1356,7 @@ const pts=n=>plural(n,'point');
 
 function render(){
   const t=mine(),key=S.step+S.phase+(S.qkey||'');
+  ahead(S.phase==='q'?3000:500);
   $('top').hidden=false;$('tname').innerHTML=tag(t)+esc(t.name);store.set('name',t.name||'');
   $('tinfo').textContent=['lobby','rules','overview'].includes(S.phase)?plural(Math.max(1,t.phones),'phone'):num(t.total)+' pts, '+nth(t.rank);
   $('leave').hidden=S.phase==='q'&&!S.locked;
@@ -1665,7 +1675,6 @@ function settle(first){
     (function run(){const f=Math.min(1,(performance.now()-t0)/1100);out.textContent=num(Math.round((from+(t.total-from)*f)*(f<1?1:100))/(f<1?1:100));if(f<1)requestAnimationFrame(run)})();
   });
 }
-const got={};   // pictures fetched in advance
 // The lists of teams fill the height that is really there: 100vh is too much in a browser with a toolbar.
 const room=new ResizeObserver(all=>all.forEach(e=>e.target.style.setProperty('--room',e.contentRect.height+'px')));
 room.observe(stage);
@@ -1689,7 +1698,7 @@ const patch={
     list($('chips'),t=>`<li class="${t.in?'in':''}">${tag(t,nr[t.id]||'')}${esc(t.name)}</li>`,P);
     const g=stage.querySelector('.beads'),h=beads(P,nr,[]);if(g.dataset.h!==h){g.dataset.h=h;g.innerHTML=beads(P,nr,fresh)}
     if(fresh.length)pling();heard=ids;
-    $('qs').textContent=n===P.length&&n?'Everyone’s in':S.locked?'Time’s up':S.paused?'Paused':'';
+    $('qs').textContent=n===P.length&&n?'Everyone’s in':S.locked||(S.deadline&&timeLeft()===0)?'Time’s up':S.paused?'Paused':'';
   },
   reveal(){
     const T=S.teams.filter(t=>t.ok!=null);$('marks').style.setProperty('--n',T.length);$('marks').style.setProperty('--lines',T.length>8?1:2);
@@ -1704,7 +1713,7 @@ const patch={
 };
 function list(el,f,T=S.teams){const h=T.map(f).join('');if(el.dataset.h!==h){el.dataset.h=h;el.innerHTML=h}}
 function render(){
-  (S.pics||[]).forEach(u=>{if(!got[u])(got[u]=new Image()).src=u});
+  ahead(0);
   const key=S.step+S.phase+(S.qkey||''),wasLocked=built===key&&stage.dataset.locked==='1';
   document.title=S.title;
   $('where').textContent=S.round==null||S.phase==='intro'||S.phase==='scores'?'':S.round==='tb'?'Tie-break':S.roundName;
