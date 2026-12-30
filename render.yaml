@@ -7,7 +7,7 @@ services:
     buildCommand: "true"
     startCommand: python pubquiz.py
     healthCheckPath: /api/ping
-    autoDeployTrigger: "commit"
+    autoDeployTrigger: "off"
     envVars:
       - key: QUIZMASTER_CODE
         sync: false
