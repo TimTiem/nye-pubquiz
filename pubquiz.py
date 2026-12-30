@@ -1479,7 +1479,7 @@ body{display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
 .ans .big{font-size:clamp(2.2rem,calc((5.6 - max(0,var(--n) - 14)*.08)*var(--u)),6.4rem);color:var(--gold)}
 @keyframes show{from{opacity:0}}
 .marks{display:grid;align-content:center;max-height:100%}
-.marks button{width:100%;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr) 2.2rem;gap:1rem;align-items:center;text-align:left;background:none;border-radius:0;border-top:1px solid var(--line);padding:0;color:var(--soft);height:min(4.6rem,calc((100vh - 17rem)/var(--n)));font-size:min(1.5rem,calc((100vh - 17rem)/var(--n)*.36));animation:show .4s 1.3s both}
+.marks button{width:100%;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr) 2.2rem;gap:1rem;align-items:center;text-align:left;background:none;border-radius:0;border-top:1px solid var(--line);padding:0;color:var(--soft);height:min(4.6rem,calc((var(--room,60vh) - 2rem)/var(--n)));font-size:min(1.5rem,calc((var(--room,60vh) - 2rem)/var(--n)*.36));animation:show .4s 1.3s both}
 .marks li:first-child button{border:0}
 .marks b,.marks span{overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:var(--lines,2);line-height:1.15;overflow-wrap:anywhere}
 .marks .ok{color:var(--gold)}
@@ -1490,15 +1490,16 @@ body{display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
 .score{height:100%;display:grid;grid-template-rows:auto minmax(0,1fr);gap:1.4rem}
 .score h1{font-size:clamp(2rem,calc(3.8*var(--u)),4.4rem)}
 #gw{min-height:1.8rem;margin-top:.5rem;font-size:1.25rem;color:var(--soft)}#gw b{color:var(--paper)}
-.board{position:relative;--h:min(6.2rem,calc((100vh - 24rem)/var(--n)))}
-.board li{position:absolute;left:0;right:0;height:calc(var(--h)*.87);display:grid;grid-template-columns:2rem minmax(0,1fr) 4rem 5rem;align-items:center;gap:1rem;transform:translateY(calc(var(--h)*var(--pos)));transition:transform 1.1s cubic-bezier(.5,0,.2,1);font-size:clamp(1rem,calc(var(--h)*.36),2.2rem)}
+.board{position:relative;overflow:hidden auto;--h:max(1.5rem,min(6.2rem,calc(var(--room,50vh)/var(--n))))}
+.board li{position:absolute;left:0;right:0;height:calc(var(--h)*.87);display:grid;grid-template-columns:2rem minmax(0,1fr) 4rem 5rem;align-items:center;gap:1rem;transform:translateY(calc(var(--h)*var(--pos)));font-size:clamp(1rem,calc(var(--h)*.36),2.2rem)}
+.board.go li{transition:transform 1.1s cubic-bezier(.5,0,.2,1)}
 .board .pos{color:var(--soft)}
 .board .lane{height:100%;position:relative;display:flex;align-items:center}
 .board .fill{position:absolute;inset:18% 0 18% 36%;background:#7d6632;transform-origin:left;transform:scaleX(var(--w));transition:transform 1.4s cubic-bezier(.3,0,.2,1)}
 .board .nm{width:34%;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .board .lead .fill{background:var(--gold)}.board .lead .nm,.board .lead .tot{color:var(--gold)}
 .board .plus{color:var(--soft);opacity:0;transition:opacity .4s;text-align:right}.board.go .plus{opacity:1}
-.board .tot{font-weight:600;font-size:1.45em;text-align:right}
+.board .tot{font-weight:600;font-size:1.45em;line-height:1;text-align:right}
 
 .final{height:100%;display:grid;grid-template:minmax(0,1fr) auto/minmax(0,1.5fr) minmax(0,1fr);gap:1.8rem 3rem}
 .won,.side{height:100%;min-height:0;display:flex;flex-direction:column}.side{justify-content:flex-end;gap:1.4rem}.side .art{flex:0 1 20rem;min-height:0;animation:show .6s 3.4s both}
@@ -1528,6 +1529,10 @@ body{display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
 #panel .qr{width:11rem;height:11rem;margin-top:.6rem}
 #panel #x{position:sticky;top:0;float:right}
 
+@media (max-height:480px) and (min-width:761px){   /* a phone on its side */
+  #top{min-height:0;padding-top:.8rem}#corner{display:none}#stage{padding-top:.8rem;padding-bottom:.6rem}
+  .score{gap:.6rem}.score>div{display:flex;align-items:baseline;gap:1.4rem}.score h1{flex:none;font-size:1.6rem}#gw{margin:0;min-height:0}.board li{font-size:clamp(1rem,calc(var(--h)*.36),1.35rem)}
+}
 @media (max-width:760px){
   html{font-size:15px}body{overflow:auto;height:auto;min-height:100%}
   #top{min-height:0;flex-wrap:wrap;gap:.4rem 1rem;padding:1rem 1.2rem 0}#bar #bBack{margin:0}#corner{display:none}
@@ -1537,7 +1542,7 @@ body{display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
   .lobby .face{width:min(78vw,340px);margin:auto}.lobby .art{display:none}.side .art{flex:none;height:9rem}.intro>div:first-child{width:50vw;margin:auto}
   .q aside{width:44vw;margin:auto;order:-1}.opts{grid-template-columns:1fr}.haspic{display:block}.haspic .pic,.rev .pic{height:auto;width:100%;margin-bottom:1rem}
   #here{flex-basis:100%}#title{display:none}.track{flex-wrap:wrap;gap:.3rem}.track div{width:100%}
-  .marks button{height:3.6rem;font-size:1rem}.board li{grid-template-columns:1.8rem minmax(0,1fr) 2.2rem 2.6rem;gap:.5rem;font-size:1rem}.board .nm{width:100%}.board .fill{inset:auto 0 0;height:4px}.board{height:calc(var(--h)*var(--n));--h:4rem}
+  .marks button{height:3.6rem;font-size:1rem}.board li{grid-template-columns:1.8rem minmax(0,1fr) 2.2rem 2.6rem;gap:.5rem;font-size:1rem}.board .nm{width:100%}.board .fill{inset:auto 0 0;height:4px}.board{height:calc(var(--h)*var(--n));--h:3rem}
   #bar{position:sticky;bottom:0;flex-wrap:wrap;padding:.7rem}#say{flex-basis:100%;order:-1}#say:empty{display:none}#bar .go{flex:1 0 auto;min-height:3.6rem;padding:0 1rem}
   .idle #bar button:not(.go){opacity:1}
 }
@@ -1615,6 +1620,7 @@ const screens={
   scores(){
     const T=S.teams,b4=[...T].sort((a,b)=>a.prev-b.prev||a.name.localeCompare(b.name)),max=Math.max(1,...T.map(t=>Math.max(t.total,t.before)));
     stage.innerHTML=`<div class="score"><div><h1>${S.lastScores?'After the last round':`After round ${S.round+1} of ${S.rounds}`}</h1><p id="gw"></p></div><ul class="board" id="board" style="--n:${T.length}">${T.map(t=>`<li data-t="${t.id}" style="--pos:${b4.indexOf(t)};--w:${Math.max(0,t.before)/max}"><span class="pos">${t.prev}</span><div class="lane"><div class="fill"></div><span class="nm">${esc(t.name)}</span></div><span class="plus">+${num(t.total-t.before)}</span><span class="tot">${num(t.before)}</span></li>`).join('')}</ul></div>`;
+    room.observe($('board'));
     const step=S.step;
     setTimeout(()=>{if(S.step===step&&$('board'))settle(true)},1300);
   },
@@ -1636,6 +1642,9 @@ function settle(first){
   });
 }
 const got={};   // pictures fetched in advance
+// The lists of teams fill the height that is really there: 100vh is too much in a browser with a toolbar.
+const room=new ResizeObserver(all=>all.forEach(e=>e.target.style.setProperty('--room',e.contentRect.height+'px')));
+room.observe(stage);
 const patch={
   final(){            /* stays correct when you change a score, a bribe or a name afterwards */
     const T=S.teams,top=T.filter(t=>t.rank===1).map(t=>t.name).join(' & '),many=T.filter(t=>t.rank===1).length>1,avg=t=>t.avg==null?'':t.avg.toFixed(1)+' s per answer';
