@@ -211,11 +211,12 @@ def fresh(quiz, keep=None):
     return {"quiz": quiz, "key": keep.get("key") or secrets.token_urlsafe(6), "step": 0, "tb": False,
             "teams": {}, "answers": {}, "marks": {}, "deadline": None, "left": None, "secs": 0,
             "locked": False, "paused": False, "hurried": False, "autoAt": None,
+            "times": {}, "opened": 0, "held": None, "started": None, "gold": {}, "ended": None,
             "settings": keep.get("settings") or {"seconds": 30, "auto": False, "url": "", "sound": True}}
 
 
 def steps():
-    out = [("lobby",)]
+    out = [("lobby",), ("rules",)]
     for r, rd in enumerate(G["quiz"]["rounds"]):
         n = range(len(rd["questions"]))
         out += [("intro", r)] + [("q", r, i) for i in n] + [("reveal", r, i) for i in n] + [("scores", r)]
@@ -250,7 +251,9 @@ def tied_leaders():
 
 def correct(r, i):
     """team id -> right or wrong, with the quizmaster's own marks on top."""
-    q, given = question_at(r, i), G["answers"].get(qkey(r, i), {})
+    key = qkey(r, i)
+    void = key in (G["ended"] or {}).get("skip", ())        # not played, because the quiz was ended early
+    q, given = question_at(r, i), {} if void else G["answers"].get(key, {})
     teams = [t for t in (tied_leaders() if r == "tb" else G["teams"]) if t in G["teams"]]
     res = {t: False for t in teams}
     if q["kind"] == "number":
@@ -262,18 +265,20 @@ def correct(r, i):
         for t in teams:
             if t in given:
                 res[t] = given[t] == q["answer"] if q["kind"] == "mc" else text_ok(given[t], q)
-    res.update({t: ok for t, ok in G["marks"].get(qkey(r, i), {}).items() if t in res})
+    res.update({t: ok for t, ok in ({} if void else G["marks"].get(key, {})).items() if t in res})
     return res
 
 
 def totals(upto):
-    """Points per team, counting only answers already shown on screen."""
-    pts = {t: d["adj"] for t, d in G["teams"].items()}
+    """Points per team, counting only answers already shown on screen. Ending early counts every closed question."""
+    pts = {t: d["adj"] + (1 if d.get("bribe") else 0) for t, d in G["teams"].items()}
     for s in steps()[:upto + 1]:
         if s[0] == "reveal" and s[1] != "tb":
             worth = question_at(s[1], s[2])["points"]
             for t, ok in correct(s[1], s[2]).items():
                 pts[t] += worth if ok else 0
+        elif s[0] == "scores" and G["gold"].get(str(s[1]), {}).get("team") in pts:
+            pts[G["gold"][str(s[1])]["team"]] += 1
     return pts
 
 
@@ -292,9 +297,103 @@ def standings():
     rank, prev = ranks(now, True), ranks(before, False)
     count = phones()
     rows = [{"id": t, "name": d["name"], "phones": count.get(t, 0), "total": now[t], "before": before[t],
-             "rank": rank[t], "prev": prev[t], "crown": bool(crown.get(t))}
+             "rank": rank[t], "prev": prev[t], "crown": bool(crown.get(t)), "bribed": bool(d.get("bribe"))}
             for t, d in G["teams"].items()]
     return rows if s[0] == "lobby" else sorted(rows, key=lambda x: (x["rank"], x["name"].casefold()))
+
+
+def nonsense(r):
+    """Every wrong answer of a round, typed ones first: the candidates for the Golden Nonsense."""
+    out = []
+    for i, q in enumerate(G["quiz"]["rounds"][r]["questions"]):
+        ok = correct(r, i)
+        out += [{"q": qkey(r, i), "team": t, "name": G["teams"][t]["name"], "text": show_answer(q, v),
+                 "question": q["q"], "kind": q["kind"]}
+                for t, v in G["answers"].get(qkey(r, i), {}).items() if t in G["teams"] and not ok.get(t)]
+    return sorted(out, key=lambda x: ("text", "number", "mc").index(x["kind"]))
+
+
+def averages(played):
+    """team id -> (average seconds per answer, number of answers)"""
+    out = {}
+    for t in G["teams"]:
+        took = [G["times"][k][t] for k in played if t in G["times"].get(k, {}) and t in G["answers"].get(k, {})]
+        if took:
+            out[t] = (sum(took) / len(took), len(took))
+    return out
+
+
+def played_questions():
+    skip = (G["ended"] or {}).get("skip", ())
+    return [(r, i) for r, rd in enumerate(G["quiz"]["rounds"]) for i in range(len(rd["questions"])) if qkey(r, i) not in skip]
+
+
+def awards():
+    """The five stats on the last screen. The later ones step in when nobody bribed or talked nonsense."""
+    out, played = [], played_questions()
+    right = {p: correct(*p) for p in played}
+
+    def give(title, teams, text, who=None):
+        names = sorted((G["teams"][t]["name"] for t in teams), key=str.casefold)
+        out.append({"title": title, "teams": list(teams), "text": text,
+                    "who": who or (" & ".join(names) if len(names) < 4 else "%d teams" % len(names))})
+
+    def best(score):
+        top = max(score.values(), default=0)
+        return top, [t for t, v in score.items() if v == top]
+
+    if not played or not G["teams"]:
+        return out
+    avg = {t: a for t, (a, n) in averages([qkey(*p) for p in played]).items() if n * 2 >= len(played)}
+    if avg:
+        fast = min(avg, key=avg.get)
+        give("Quickest Fuse", [fast], "%.1f seconds per answer on average" % avg[fast])
+
+    subjects = []
+    longest = max(sum(1 for p in played if p[0] == r) for r in {p[0] for p in played})
+    for r, rd in enumerate(G["quiz"]["rounds"]):
+        asked = [p for p in played if p[0] == r]
+        top, who = best({t: sum(right[p][t] for p in asked) for t in G["teams"]})
+        if top and len(asked) >= min(3, longest):
+            rest = max((sum(right[p][t] for p in asked) for t in G["teams"] if t not in who), default=0)
+            subjects.append(((len(who) == 1, (top - rest) / len(asked), top / len(asked)), rd["name"], who, top, len(asked)))
+    if subjects:
+        _, name, who, top, n = max(subjects, key=lambda x: x[0])
+        give("The Oracle of " + re.sub(r"^The ", "the ", name), who, "%d of %d right" % (top, n))
+
+    bribes = {t: d["bribe"] for t, d in G["teams"].items() if d.get("bribe")}
+    if bribes:
+        first = min(bribes, key=bribes.get)
+        late = (bribes[first] - (G["started"] or bribes[first] + 1)) / 60
+        give("Smoothest Briber", [first], "Paid up before the quiz had even started" if late < 0
+             else "Paid up within the first minute" if late < 1 else "Paid up after %d minute%s" % (late, "" if late < 2 else "s"))
+
+    gold = [G["gold"][k] for k in sorted(G["gold"]) if G["gold"][k]["team"] in G["teams"]]
+    if gold:
+        top, who = best({t: sum(1 for g in gold if g["team"] == t) for t in G["teams"]})
+        give("Golden Nonsense", who, "\u201c%s\u201d" % [g["text"] for g in gold if g["team"] in who][-1])
+
+    runs = {}
+    for t in G["teams"]:
+        run = runs[t] = 0
+        for p in played:
+            run = run + 1 if right[p][t] else 0
+            runs[t] = max(runs[t], run)
+    top, who = best(runs)
+    if top > 1:
+        give("On a Roll", who, "%d right in a row" % top)
+
+    knew = {p: [t for t, ok in right[p].items() if ok] for p in played if question_at(*p)["kind"] != "number"}
+    top, who = best({t: sum(1 for w in knew.values() if w == [t]) for t in G["teams"]})
+    if top and len(G["teams"]) > 1:
+        give("Lone Genius", who, "The only team that knew it, " + ("once" if top == 1 else "%d times" % top))
+    if knew:
+        hard = min(knew, key=lambda p: len(knew[p]))
+        n = len(knew[hard])
+        if n < len(G["teams"]):
+            give("The Quizmaster\u2019s Revenge", knew[hard], question_at(*hard)["q"],
+                 "Nobody knew it" if not n else "Only %d of %d teams knew it" % (n, len(G["teams"])))
+    return out[:5]
 
 
 def phones():
@@ -312,6 +411,15 @@ def bump():
     COND.notify_all()
 
 
+def clock(run):
+    """Start or stop the watch that times the answers. Pauses don't count."""
+    now = time.time()
+    if run and G["held"]:
+        G["opened"], G["held"] = G["opened"] + now - G["held"], None
+    elif not run and not G["held"]:
+        G["held"] = now
+
+
 def enter(step):
     G["step"] = step
     s = here()
@@ -321,6 +429,7 @@ def enter(step):
         secs = G["settings"]["seconds"] if secs is None else secs
         G["secs"] = secs
         G["deadline"] = time.time() + secs if secs else None
+        G.update(opened=time.time(), held=None)
     plan_auto()
     bump()
 
@@ -335,6 +444,7 @@ def plan_auto():
 
 
 def lock_answers():
+    clock(False)
     G.update(locked=True, paused=False, left=None)
     plan_auto()
     bump()
@@ -352,6 +462,8 @@ def advance():
         return
     if s[0] == "scores" and at == last_scores():
         G["tb"] = bool(G["quiz"]["tiebreak"]) and len(tied_leaders()) > 1
+    if s[0] == "lobby":
+        G["started"] = G["started"] or time.time()
     if s[0] != "final":
         enter(at + 1)
 
@@ -430,7 +542,7 @@ def shared():
     rounds = G["quiz"]["rounds"]
     out = {"v": "%s.%d" % (BOOT, VERSION), "phase": s[0], "step": G["step"],
            "title": G["quiz"]["title"], "rounds": len(rounds), "teams": standings(),
-           "paused": G["paused"], "left": G["left"]}
+           "paused": G["paused"], "left": G["left"], "plan": [len(r["questions"]) for r in rounds]}
     if len(s) > 1:
         r = s[1]
         out["round"] = r
@@ -440,6 +552,14 @@ def shared():
     if s[0] == "intro":
         pts = {q["points"] for q in rounds[s[1]]["questions"]}
         out["points"] = pts.pop() if len(pts) == 1 else None
+    if s[0] == "scores":
+        gold = G["gold"].get(str(s[1]))
+        out["gold"] = dict(gold, name=G["teams"][gold["team"]]["name"]) if gold and gold["team"] in G["teams"] else None
+    if s[0] == "final":
+        avg = averages([qkey(*p) for p in played_questions()])
+        out["awards"] = awards()
+        for t in out["teams"]:
+            t["avg"] = round(avg[t["id"]][0], 1) if t["id"] in avg else None
     marks = {}
     if s[0] in ("q", "reveal"):
         q, key = question_at(s[1], s[2]), qkey(s[1], s[2])
@@ -477,6 +597,8 @@ def view(team=None):
                next=all_steps[G["step"] + 1][0] if G["step"] + 1 < len(all_steps) else None,
                lastScores=s[0] == "scores" and G["step"] == last_scores(), autoAt=G["autoAt"],
                dummy=G["quiz"].get("dummy", False), questions=sum(len(r["questions"]) for r in G["quiz"]["rounds"]))
+    if s[0] == "scores":
+        out["wrong"] = nonsense(s[1])
     if HOSTED:
         out.update(boot=BOOT, blank=WIPED["blank"] and not WIPED["touched"], restored=WIPED["restored"],
                    backup={k: v for k, v in G.items() if k != "key"})
@@ -487,8 +609,9 @@ def resume(old):
     """Pick a saved game up where it stopped. A running question restarts its clock, paused."""
     G["teams"] = old["teams"]
     if old.get("step"):
-        G.update({k: old[k] for k in ("quiz", "step", "tb", "answers", "marks", "locked")})
-        G.update(deadline=None, left=None, paused=False, autoAt=None, hurried=False)
+        G.update({k: old[k] for k in ("quiz", "step", "tb", "answers", "marks", "locked", "times", "started", "gold", "ended")
+                  if k in old})
+        G.update(deadline=None, left=None, paused=False, autoAt=None, hurried=False, opened=time.time(), held=time.time())
         if here()[0] == "q" and not G["locked"]:
             q = question_at(here()[1], here()[2])
             G["secs"] = G["settings"]["seconds"] if q["seconds"] is None else q["seconds"]
@@ -549,6 +672,9 @@ def answer(d):
     given = G["answers"].setdefault(qkey(s[1], s[2]), {})
     if d.get("draft") and team in given:
         return {"ok": True}
+    if given.get(team) != v:        # the time of the answer that counts; sending the same one again changes nothing
+        took = (G["held"] or time.time()) - G["opened"]
+        G["times"].setdefault(qkey(s[1], s[2]), {})[team] = round(max(0, took), 1)
     given[team] = v
     bump()
     save()          # on disk before the phone hears "answer in"
@@ -584,16 +710,26 @@ def host(d):
             advance()
     elif cmd == "back":
         if d.get("step") == G["step"] and G["step"] > 0:
-            enter(G["step"] - 1)
+            ended, G["ended"] = G["ended"], None
+            enter(ended["step"] if ended else G["step"] - 1)
+    elif cmd == "finish":           # straight to the final scores; Back returns to where we were
+        if d.get("step") == G["step"] and s[0] in ("intro", "q", "reveal", "scores"):
+            at, all_steps = G["step"], steps()
+            G["ended"] = {"step": at, "skip": [qkey(x[1], x[2]) for i, x in enumerate(all_steps)
+                                               if x[0] == "q" and (i > at or (i == at and not G["locked"]))]}
+            enter(len(all_steps) - 1)
+            return {"ok": True, "msg": "Quiz ended. Press Back to undo."}
     elif cmd == "pause":
         if G["paused"]:
             G["paused"] = False
+            clock(True)
             if G["left"] is not None:
                 G["deadline"], G["left"] = time.time() + G["left"], None
             if G["autoAt"]:
                 G["autoAt"] = time.time() + 4
         else:
             G["paused"] = True
+            clock(False)
             if s[0] == "q" and G["deadline"] and not G["locked"]:
                 G["left"], G["deadline"] = max(1, G["deadline"] - time.time()), None
         bump()
@@ -601,6 +737,7 @@ def host(d):
         if s[0] == "q":
             G["hurried"] = True
             if G["locked"]:
+                clock(True)
                 G.update(locked=False, autoAt=None, deadline=time.time() + 15, secs=max(G["secs"], 15))
             elif G["left"] is not None:
                 G["left"] += 15
@@ -621,9 +758,25 @@ def host(d):
         if d.get("team") in G["teams"]:
             G["teams"][d["team"]]["adj"] += 1 if d.get("by", 0) > 0 else -1
             bump()
+    elif cmd == "bribe":            # once per team, worth a point; pressing again takes it back
+        team = G["teams"].get(d.get("team"))
+        if team:
+            if not team.pop("bribe", None):
+                team["bribe"] = time.time()
+            bump()
+            return {"ok": True, "msg": ("Bribe accepted, 1 point for " if team.get("bribe") else "Bribe taken back from ") + team["name"] + "."}
+    elif cmd == "gold":             # one per round; picking the same answer again takes it back
+        pick = next((x for x in (nonsense(s[1]) if s[0] == "scores" else [])
+                     if x["q"] == d.get("q") and x["team"] == d.get("team")), None)
+        if pick:
+            old = G["gold"].pop(str(s[1]), {})
+            if (old.get("q"), old.get("team")) != (pick["q"], pick["team"]):
+                G["gold"][str(s[1])] = {"team": pick["team"], "q": pick["q"], "text": pick["text"]}
+            bump()
     elif cmd == "remove":
         G["teams"].pop(d.get("team"), None)
-        for book in (G["answers"], G["marks"]):
+        G["gold"] = {r: x for r, x in G["gold"].items() if x["team"] != d.get("team")}
+        for book in (G["answers"], G["marks"], G["times"]):
             for row in book.values():
                 row.pop(d.get("team"), None)
         bump()
@@ -635,7 +788,7 @@ def host(d):
             plan_auto()
         bump()
     elif cmd == "restart":
-        teams = {} if d.get("clear") else {t: dict(x, adj=0) for t, x in G["teams"].items()}
+        teams = {} if d.get("clear") else {t: {"name": x["name"], "adj": 0} for t, x in G["teams"].items()}
         new = fresh(G["quiz"], G)
         new["teams"] = teams
         G.clear()
@@ -893,6 +1046,10 @@ button:disabled{opacity:.45;cursor:default}
 :focus-visible{outline:3px solid var(--gold);outline-offset:3px}
 .dial{display:block;width:100%;height:auto}
 .art{display:block}
+.rules li{display:grid;align-items:baseline}.rules i{font:400 1em Limelight,Georgia,serif;color:var(--gold)}.rules b{display:block}.rules span{color:var(--soft)}
+.track{color:var(--soft)}.track div{display:flex;gap:.55rem}.track div>span{display:flex;gap:2px}
+.track i{flex:1;height:3px;background:#3d3628}.track i.done{background:#8a7038}.track i.now{background:var(--gold)}
+.awards h3{font-family:Limelight,Georgia,serif;font-weight:400;color:var(--gold)}.awards b{display:block;overflow-wrap:anywhere}.awards p{color:var(--soft);overflow-wrap:anywhere}
 .dial text{font-weight:700;text-anchor:middle;dominant-baseline:central}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}'''
 
@@ -928,6 +1085,23 @@ const plate=ball(51,98,1)+ball(112,98,-1)+ball(81,48,1)+'<path d="M6 127Q82 137 
 const glass=(x,y,a)=>`<g transform="translate(${x} ${y}) rotate(${a})"><path d="M-12-56L12-56C12-26 10-8 0-2C-10-8-12-26-12-56Z" fill="#e2b655"/><g fill="#0a0908"><circle cx="-3" cy="-18" r="1.7"/><circle cx="4" cy="-30" r="2"/><circle cx="-4" cy="-42" r="1.6"/><circle cx="3" cy="-49" r="1.2"/></g><path d="M-15-78C-17-34-14-6 0 2C14-6 17-34 15-78M0 2V54M-16 58Q0 50 16 58" fill="none" stroke="#f7f0e1" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></g>`;
 const picture=(w,h,body)=>`<svg class="art" viewBox="0 0 ${w} ${h}" aria-hidden="true">${body}</svg>`;
 const oliebollen=picture(164,136,plate),treats=picture(222,142,plate+glass(196,80.5,0)),toast=picture(150,170,glass(36.5,108,17)+glass(113.5,108,-17)+'<path d="M75 20V7M61 23L53 12M89 23L97 12" stroke="#e2b655" stroke-width="3" stroke-linecap="round"/>');
+const RULES=[
+  ['The Quizmaster is always right,','especially when he is wrong.'],
+  ['Bribery is legal, once.','Each team may bribe the Quizmaster one time tonight with a drink, a snack or a compliment. A good bribe earns 1 point.'],
+  ['The Golden Nonsense.','After each round, the funniest wrong answer earns 1 point.'],
+  ['No phones for searching.','Anyone caught must make a toast to the Quizmaster.']];
+const rulesList='<ol class="rules">'+RULES.map(([a,b],i)=>`<li><i>${i+1}</i><p><b>${a}</b> <span>${b}</span></p></li>`).join('')+'</ol>';
+/* How far along we are: a dash per question, grouped per round. */
+function track(){
+  if(S.round==null||S.round==='tb')return'';
+  const r=S.round,at=S.phase==='q'||S.phase==='reveal'?S.index:-1;
+  const asked=S.phase==='intro'?0:S.phase==='q'?S.index+1:S.plan[r],sum=a=>a.reduce((x,y)=>x+y,0);
+  const here=S.plan[r]-asked,all=sum(S.plan)-sum(S.plan.slice(0,r))-asked;
+  const text=here?`${here} left in this round, ${all} in the quiz`:!all?(S.phase==='q'?'Last question of the quiz':'No questions left')
+    :S.phase==='q'?`Last one of this round, ${all} left in the quiz`:plural(all,'question')+' left in the quiz';
+  return `<div class="track"><div aria-hidden="true">${S.plan.map((n,k)=>`<span style="flex:${n}">${Array.from({length:n},(_,i)=>`<i class="${k<r||(k===r&&i<asked)?'done':''}${k===r&&i===at?' now':''}"></i>`).join('')}</span>`).join('')}</div><p>${text}</p></div>`;
+}
+const awardList=()=>S.awards.map((a,i)=>`<li style="--i:${i}" class="${a.teams.includes(S.you)?'me':''}"><h3>${esc(a.title)}</h3><b>${esc(a.who)}</b><p>${esc(a.text)}</p></li>`).join('');
 const timeLeft=()=>S.locked?0:S.left!=null?S.left:S.deadline?Math.max(0,S.deadline-now()):null;
 
 async function post(path,body){
@@ -973,7 +1147,8 @@ PLAY_HTML = r'''<!DOCTYPE html>
 /*COMMON_CSS*/
 html,body{height:100%}
 body{display:flex;flex-direction:column;min-height:100dvh;font-size:17px;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
-#top{display:flex;align-items:center;gap:12px;padding:12px 18px;border-bottom:1px solid var(--line)}
+#top{display:flex;align-items:center;gap:12px;padding:12px 18px}
+#track .track{padding:0 18px;font-size:13px}#track p{margin-top:5px}
 #top div{flex:1}#top b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #top span{font-size:14px;color:var(--soft)}
 #top button{background:none;text-decoration:underline;padding:12px 0 12px 12px;font-size:14px;color:var(--soft)}
@@ -1001,12 +1176,15 @@ input::placeholder{color:#6f6654;font-weight:500}
 .card+.card{color:var(--soft)}.card+.card.yes{background:var(--gold);color:var(--black);border-radius:.3rem;padding:14px 18px}
 .rank{display:flex;align-items:center;gap:16px}.rank .big{font-size:clamp(56px,18vw,80px);line-height:1}.rank .art{height:88px;margin-left:auto}
 .cheers{font-size:28px}
+.rules{display:grid;gap:18px}.rules li{grid-template-columns:34px 1fr;font-size:18px;line-height:1.35}.rules i{font-size:26px}
+.awards{display:grid;gap:20px;border-top:1px solid var(--line);padding-top:22px;margin-top:6px}.awards h3{font-size:21px}.awards b{font-size:19px}.awards .me b{color:var(--gold)}
 .table li{display:grid;grid-template-columns:28px 1fr auto auto;gap:10px;align-items:baseline;padding:11px 0;font-size:19px;border-top:1px solid var(--line)}
 .table li:first-child{border:0}.table li.me{color:var(--gold);font-weight:700}
 .table .g{font-size:14px;opacity:.8}.table .t{font-weight:700;min-width:2ch;text-align:right}
 .clock{width:min(52vw,210px);margin:0 auto}.wait .art{width:min(58vw,230px);margin:0 auto 14px}
 </style></head><body>
 <div id="top" hidden><div><b id="tname"></b><span id="tinfo"></span></div><button id="leave" type="button">Switch team</button></div>
+<div id="track"></div>
 <div id="link" role="status" hidden>Connection lost. Reconnecting…</div>
 <main id="m" class="mid"></main>
 <script>
@@ -1019,7 +1197,7 @@ let team=store.get('team'),stop=null,built='',teamsTimer=0,sentDraft='',picked=n
 /* ---------- joining ---------- */
 function joinScreen(msg){
   if(stop){stop();stop=null}
-  built='join';S=null;$('top').hidden=true;$('link').hidden=true;m.className='mid';
+  built='join';S=null;$('top').hidden=true;$('track').innerHTML='';$('link').hidden=true;m.className='mid';
   m.innerHTML=`<h1 id="jt">Pub quiz</h1><form id="jf"><label for="jn">Team name</label>
   <input id="jn" maxlength="28" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="go" placeholder="Same name as your teammates">
   <button class="go">Join</button></form><div id="jm" class="stack" aria-live="polite"></div>
@@ -1078,15 +1256,17 @@ const pts=n=>plural(n,'point');
 function render(){
   const t=mine(),key=S.step+S.phase+(S.qkey||'');
   $('top').hidden=false;$('tname').textContent=t.name;store.set('name',t.name||'');
-  $('tinfo').textContent=(S.phase==='lobby'?'':num(t.total)+' pts, '+nth(t.rank)+' · ')+plural(Math.max(1,t.phones),'phone');
+  $('tinfo').textContent=(S.phase==='lobby'||S.phase==='rules'?'':num(t.total)+' pts, '+nth(t.rank)+' · ')+plural(Math.max(1,t.phones),'phone');
   $('leave').hidden=S.phase==='q'&&!S.locked;
   if(built!==key){built=key;picked=null;sentDraft='';m.innerHTML='';m.className='';(screens[S.phase])(t);scrollTo(0,0)}
+  const bar=track();if($('track').dataset.h!==bar){$('track').dataset.h=bar;$('track').innerHTML=bar}
   if(S.phase==='q')patchQ();
   if(S.phase==='reveal')reveal();
   if(S.phase==='scores'||S.phase==='final')table(t);
 }
 const screens={
   lobby(t){m.className='mid';m.innerHTML=`<div class="wait">${treats}</div><h1>You’re in.</h1><p>Get your teammates to join with the same name: <b>${esc(t.name)}</b></p><p class="soft">The first question shows up here by itself.</p>`},
+  rules(){m.className='mid';m.innerHTML='<h1>House rules</h1>'+rulesList},
   intro(){m.className='mid';m.innerHTML=`<div class="clock">${hourClock(12-(S.rounds-1-S.round))}</div><div><p>Round ${S.round+1} of ${S.rounds}</p><h1>${esc(S.roundName)}</h1></div><p>${plural(S.count,'question')}${S.points!=null?', '+pts(S.points)+' each':''}.</p>${S.note?`<p class="soft">${esc(S.note)}</p>`:''}`},
   q(){
     const q=S.q,play=canPlay();
@@ -1131,7 +1311,7 @@ function table(t){
   const fin=S.phase==='final',top=S.teams.filter(x=>x.rank===1),win=t.rank===1;
   m.innerHTML=(fin?`<div><p>Final result</p><h1>${win?(top.length>1?'Shared first place!':'You won!'):esc(top.map(x=>x.name).join(' & '))+(top.length>1?' win':' wins')}</h1></div>`:`<p>After round ${S.round+1} of ${S.rounds}</p>`)+
   `<div class="rank"><span class="big">${nth(t.rank)}</span><span><b>${pts(num(t.total)==='1'?1:+num(t.total))}</b>${fin?'':`<br><span class="soft">+${num(t.total-t.before)} this round</span>`}</span>${fin?win?toast:oliebollen:''}</div>
-  <ul class="table">${S.teams.map(x=>`<li class="${x.id===S.you?'me':''}"><span>${x.rank}</span><span>${esc(x.name)}</span><span class="g">${fin?'':'+'+num(x.total-x.before)}</span><span class="t">${num(x.total)}</span></li>`).join('')}</ul>${fin?'<p class="cheers">Happy New Year!</p>':'<p class="soft">Next round starts when the quizmaster is ready.</p>'}`;
+  <ul class="table">${S.teams.map(x=>`<li class="${x.id===S.you?'me':''}"><span>${x.rank}</span><span>${esc(x.name)}</span><span class="g">${fin?x.avg==null?'':x.avg.toFixed(1)+' s avg':'+'+num(x.total-x.before)}</span><span class="t">${num(x.total)}</span></li>`).join('')}</ul>${fin?`<ul class="awards">${awardList()}</ul><p class="cheers">Happy New Year!</p>`:(S.gold?`<p>Golden Nonsense: “${esc(S.gold.text)}” by <b>${esc(S.gold.name)}</b>, +1</p>`:'')+'<p class="soft">Next round starts when the quizmaster is ready.</p>'}`;
 }
 setInterval(()=>{
   if(!S||S.phase!=='q'||built==='join')return;
@@ -1156,7 +1336,8 @@ html,body{height:100%}
 :root{--u:min(1vw,1.78vh)}
 body{display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
 #top{display:flex;align-items:center;gap:1.6rem;padding:1.2rem 2.6rem 0;min-height:5.6rem}
-#top.bare{min-height:0;padding-bottom:0}#top>b,#where{font-size:1.25rem}#top>b:has(+#where:not(:empty)){display:none}#where{color:var(--soft);flex:1}#mid{font-weight:700}
+#top.bare{min-height:0;padding-bottom:0}#here{flex:1;display:grid;gap:.45rem}#title,#where{font-size:1.25rem}#title{font-weight:700}#title:has(+#where:not(:empty)){display:none}#where{color:var(--soft)}
+.track{display:flex;align-items:center;gap:1.2rem;font-size:1rem}.track div{width:min(26rem,32vw)}#mid{font-weight:700}
 #corner{display:flex;align-items:center;gap:.9rem;text-align:right;font-size:.88rem;line-height:1.35}
 #corner .qr{width:5.2rem;height:5.2rem}
 .qr{background:var(--paper);display:block}
@@ -1166,6 +1347,7 @@ body{display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
 #bar button{min-height:2.9rem;padding:0 1.1rem;background:none;font-weight:600}#bar #bBack{margin-left:-1.1rem}
 #bar .go,#panel .go{background:var(--gold);color:var(--black)}
 #bar .go{font-size:1.15rem;padding:0 1.6rem}
+#bar #bGold{border:1px solid var(--gold)}.idle #bar #bGold{opacity:1}
 #say{flex:1;color:var(--soft)}#say.bad{color:var(--gold);font-weight:700}
 .idle #bar button:not(.go){opacity:.35}
 
@@ -1186,6 +1368,9 @@ body{display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
 .intro{height:100%;display:grid;grid-template-columns:min(40vw,calc(100vh - 14rem)) minmax(0,1fr);gap:4rem;align-items:center}
 .intro h1{font-size:clamp(2.4rem,calc((6.4 - max(0,var(--n) - 24)*.075)*var(--u)),7.4rem)}.intro p{font-size:1.6rem}.intro .meta{margin-bottom:.8rem}.intro .soft{margin-top:1rem}
 .soft{color:var(--soft)}
+
+.house{height:100%;display:grid;align-content:center;gap:2.4rem}.house h1{font-size:clamp(2.6rem,calc(5*var(--u)),5.6rem)}
+.house .rules{display:grid;gap:1.7rem}.house .rules li{grid-template-columns:4.4rem 1fr;font-size:1.75rem;line-height:1.3;max-width:62rem}.house .rules i{font-size:2.6rem}
 
 .q{height:100%;display:grid;grid-template:minmax(0,1fr) auto/minmax(0,1fr) min(24vw,38vh);gap:1.6rem 3rem}
 .q .meta{font-size:1.25rem;margin-bottom:.8rem}
@@ -1216,7 +1401,8 @@ body{display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
 
 .score{height:100%;display:grid;grid-template-rows:auto minmax(0,1fr);gap:1.4rem}
 .score h1{font-size:clamp(2rem,calc(3.8*var(--u)),4.4rem)}
-.board{position:relative;--h:min(6.4rem,calc((100vh - 21rem)/var(--n)))}
+#gw{min-height:1.8rem;margin-top:.5rem;font-size:1.25rem;color:var(--soft)}#gw b{color:var(--paper)}
+.board{position:relative;--h:min(6.2rem,calc((100vh - 24rem)/var(--n)))}
 .board li{position:absolute;left:0;right:0;height:calc(var(--h)*.87);display:grid;grid-template-columns:2rem minmax(0,1fr) 4rem 5rem;align-items:center;gap:1rem;transform:translateY(calc(var(--h)*var(--pos)));transition:transform 1.1s cubic-bezier(.5,0,.2,1);font-size:clamp(1rem,calc(var(--h)*.36),2.2rem)}
 .board .pos{color:var(--soft)}
 .board .lane{height:100%;position:relative;display:flex;align-items:center}
@@ -1226,22 +1412,27 @@ body{display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
 .board .plus{color:var(--soft);opacity:0;transition:opacity .4s;text-align:right}.board.go .plus{opacity:1}
 .board .tot{font-weight:600;font-size:1.45em;text-align:right}
 
-.final{height:100%;display:grid;grid-template-rows:minmax(0,1fr);grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:3rem;align-items:end}
-.side{height:100%;display:flex;flex-direction:column;justify-content:flex-end;gap:2rem}.side .art{flex:0 1 24rem;min-height:0;animation:show .6s 3.4s both}
-.final h1{font-size:clamp(1.9rem,calc((5.2 - max(0,var(--n) - 24)*.05)*var(--u)),6rem);margin-bottom:2rem;animation:show .6s 3.4s both}
-.pod{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1rem;align-items:end;height:min(46vh,28rem)}
-.pod div{border:2px solid var(--gold);padding:1.1rem .8rem;text-align:center;display:flex;flex-direction:column;gap:.2rem;transform-origin:bottom;animation:rise .7s both cubic-bezier(.2,.8,.3,1);overflow:hidden}
-.pod .p1{height:100%;background:var(--gold);color:var(--black);animation-delay:2.8s}.pod .p2{height:74%;animation-delay:1.6s}.pod .p3{height:54%;animation-delay:.5s}
-.pod .big{font-size:clamp(1.8rem,3vw,3.4rem)}.pod b{font-size:1.4rem;line-height:1.2;overflow-wrap:anywhere}
+.final{height:100%;display:grid;grid-template:minmax(0,1fr) auto/minmax(0,1.5fr) minmax(0,1fr);gap:1.8rem 3rem}
+.won,.side{height:100%;min-height:0;display:flex;flex-direction:column}.side{justify-content:flex-end;gap:1.4rem}.side .art{flex:0 1 20rem;min-height:0;animation:show .6s 3.4s both}
+.final h1{font-size:clamp(1.9rem,calc((4.6 - max(0,var(--n) - 24)*.045)*var(--u)),5.4rem);margin-bottom:1.4rem;animation:show .6s 3.4s both}
+.pod{flex:1;min-height:0;max-height:24rem;margin-top:auto;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1rem;align-items:end}
+.pod div{border:2px solid var(--gold);padding:.8rem .6rem;text-align:center;display:flex;flex-direction:column;gap:.1rem;font-size:1.05rem;line-height:1.3;transform-origin:bottom;animation:rise .7s both cubic-bezier(.2,.8,.3,1);overflow:hidden}
+.pod .p1{height:100%;background:var(--gold);color:var(--black);animation-delay:2.8s}.pod .p2{height:84%;animation-delay:1.6s}.pod .p3{height:70%;animation-delay:.5s}
+.pod .big{font-size:clamp(1.6rem,calc(2.5*var(--u)),3rem)}.pod b{font-size:1.4rem;line-height:1.2;overflow-wrap:anywhere}
 @keyframes rise{from{transform:translateY(102%);opacity:0}}
-.rest li{display:grid;grid-template-columns:2.6rem minmax(0,1fr) auto;gap:.8rem;padding:.6rem 0;font-size:1.4rem;border-top:1px solid var(--line)}.rest li:first-child{border:0}
+.rest li{display:grid;grid-template-columns:2rem minmax(0,1fr) auto;gap:.8rem;padding:.45rem 0;font-size:1.3rem;border-top:1px solid var(--line);break-inside:avoid}.rest li:first-child{border:0}.rest small{color:var(--soft);font-size:1rem;margin-left:.5rem}
+.rest:has(li:nth-child(4)){columns:2;column-gap:2rem}.rest:has(li:nth-child(4)) li{font-size:1.1rem}.rest:has(li:nth-child(4)) small{display:none}
+.awards{grid-column:1/-1;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:2.2rem;border-top:1px solid var(--line);padding-top:1.3rem}
+.awards li{animation:show .7s both;animation-delay:calc(4.4s + var(--i)*.4s)}.awards h3{font-size:1.3rem;line-height:1.2;margin-bottom:.35rem}.awards b{font-size:1.4rem;line-height:1.2}.awards p{font-size:1.1rem;line-height:1.3;margin-top:.15rem}
 #sky{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:-1}
 
 #panel{position:fixed;inset:0 0 0 auto;width:min(30rem,100vw);background:var(--paper);color:var(--black);z-index:8;overflow-y:auto;padding:1.4rem 1.5rem 2rem;font-size:max(15px,1rem);box-shadow:0 0 0 100vmax #000000b3}
 #panel h2{font-size:1.35rem;margin:1.5rem 0 .6rem}#panel h2:first-child{margin-top:0}
 #panel button,#panel select,#panel input[type=text]{min-height:44px;padding:0 .8rem;background:var(--mist);border:0;font-weight:600}
 #panel input[type=text],#panel select{width:100%}
-#panel .t{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;gap:.4rem;margin-bottom:.4rem}
+#panel button.on{background:var(--gold)}
+#gl{display:grid;gap:.5rem;margin-top:1rem}#gl button{text-align:left;padding:.6rem .9rem}#gl span{display:block;font-weight:500;font-size:.92rem;line-height:1.3}
+#panel .t{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto auto;gap:.4rem;margin-bottom:.4rem}
 #panel .row{display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.5rem}
 #panel label{display:block;margin:.7rem 0 .3rem;font-weight:700}
 #panel .chk{display:flex;gap:.6rem;align-items:flex-start;font-weight:500}#panel .chk input{width:22px;height:22px;flex:none;accent-color:var(--black);margin:0}
@@ -1253,23 +1444,24 @@ body{display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
   html{font-size:15px}body{overflow:auto;height:auto;min-height:100%}
   #top{min-height:0;flex-wrap:wrap;gap:.4rem 1rem;padding:1rem 1.2rem 0}#bar #bBack{margin:0}#corner{display:none}
   #stage{padding:1.2rem;overflow:visible}
-  .lobby,.intro,.rev,.final,.q{grid-template:none;height:auto;gap:1.4rem}
+  .lobby,.intro,.rev,.final,.q{grid-template:none;height:auto;gap:1.4rem}.house{height:auto}.house .rules li{grid-template-columns:2.6rem 1fr;font-size:1.25rem}.house .rules i{font-size:1.8rem}
+  .pod{height:20rem;flex:none}.awards{grid-auto-flow:row}#panel .t{grid-template-columns:repeat(4,auto) 1fr;margin-bottom:.9rem}#panel .t input{grid-column:1/-1}#panel .t .hint{align-self:center;text-align:right}
   .lobby .face{width:min(78vw,340px);margin:auto}.lobby .art{display:none}.side .art{flex:none;height:9rem}.intro>div:first-child{width:50vw;margin:auto}
   .q aside{width:44vw;margin:auto;order:-1}.opts{grid-template-columns:1fr}
-  #top>b{display:none}#where{flex-basis:100%}
+  #here{flex-basis:100%}#title{display:none}.track{flex-wrap:wrap;gap:.3rem}.track div{width:100%}
   .marks button{height:3.6rem;font-size:1rem}.board li{grid-template-columns:1.8rem minmax(0,1fr) 2.2rem 2.6rem;gap:.5rem;font-size:1rem}.board .nm{width:100%}.board .fill{inset:auto 0 0;height:4px}.board{height:calc(var(--h)*var(--n));--h:4rem}
   #bar{position:sticky;bottom:0;flex-wrap:wrap;padding:.7rem}#say{flex-basis:100%;order:-1}#say:empty{display:none}#bar .go{flex:1 0 auto;min-height:3.6rem;padding:0 1rem}
   .idle #bar button:not(.go){opacity:1}
 }
 </style></head><body>
-<header id="top"><b id="title"></b><span id="where"></span><span id="mid"></span>
+<header id="top"><div id="here"><b id="title"></b><span id="where"></span><div id="track"></div></div><span id="mid"></span>
 <div id="corner"><span>Phone died? Scan and type<br>your team name again<br><b id="curl"></b></span><span id="cqr"></span></div></header>
 <div id="link" role="status" hidden>Connection to the quiz lost. Reconnecting…</div>
 <main id="stage"></main>
 <footer id="bar">
-<button id="bBack" type="button">Back</button><button id="bPause" type="button">Pause</button><button id="bMore" type="button">+15 s</button>
+<button id="bBack" type="button">Back</button><button id="bPause" type="button">Pause</button><button id="bMore" type="button">+15 s</button><button id="bEnd" type="button">End quiz</button>
 <span id="say" aria-live="polite"></span>
-<button id="bPanel" type="button">Teams and settings</button><button id="bNext" type="button" class="go">Start</button></footer>
+<button id="bGold" type="button">Golden Nonsense</button><button id="bPanel" type="button">Teams and settings</button><button id="bNext" type="button" class="go">Start</button></footer>
 <aside id="panel" hidden aria-label="Teams and settings"></aside>
 <script>/* qrcode-generator, (c) Kazuhiko Arase, MIT licence */
 var qrcode=(function(){var P=function(x,w){var g=236,l=17,n=x,s=O[w],t=null,r=0,h=null,i=[],v={},_=function(a,f){r=n*4+17,t=(function(e){for(var u=new Array(e),o=0;o<e;o+=1){u[o]=new Array(e);for(var d=0;d<e;d+=1)u[o][d]=null}return u})(r),B(0,0),B(r-7,0),B(0,r-7),E(),T(),m(a,f),n>=7&&N(a),h==null&&(h=nr(n,s,i)),U(h,f)},B=function(a,f){for(var e=-1;e<=7;e+=1)if(!(a+e<=-1||r<=a+e))for(var u=-1;u<=7;u+=1)f+u<=-1||r<=f+u||(0<=e&&e<=6&&(u==0||u==6)||0<=u&&u<=6&&(e==0||e==6)||2<=e&&e<=4&&2<=u&&u<=4?t[a+e][f+u]=!0:t[a+e][f+u]=!1)},y=function(){for(var a=0,f=0,e=0;e<8;e+=1){_(!0,e);var u=k.getLostPoint(v);(e==0||a>u)&&(a=u,f=e)}return f},T=function(){for(var a=8;a<r-8;a+=1)t[a][6]==null&&(t[a][6]=a%2==0);for(var f=8;f<r-8;f+=1)t[6][f]==null&&(t[6][f]=f%2==0)},E=function(){for(var a=k.getPatternPosition(n),f=0;f<a.length;f+=1)for(var e=0;e<a.length;e+=1){var u=a[f],o=a[e];if(t[u][o]==null)for(var d=-2;d<=2;d+=1)for(var c=-2;c<=2;c+=1)d==-2||d==2||c==-2||c==2||d==0&&c==0?t[u+d][o+c]=!0:t[u+d][o+c]=!1}},N=function(a){for(var f=k.getBCHTypeNumber(n),e=0;e<18;e+=1){var u=!a&&(f>>e&1)==1;t[Math.floor(e/3)][e%3+r-8-3]=u}for(var e=0;e<18;e+=1){var u=!a&&(f>>e&1)==1;t[e%3+r-8-3][Math.floor(e/3)]=u}},m=function(a,f){for(var e=s<<3|f,u=k.getBCHTypeInfo(e),o=0;o<15;o+=1){var d=!a&&(u>>o&1)==1;o<6?t[o][8]=d:o<8?t[o+1][8]=d:t[r-15+o][8]=d}for(var o=0;o<15;o+=1){var d=!a&&(u>>o&1)==1;o<8?t[8][r-o-1]=d:o<9?t[8][15-o-1+1]=d:t[8][15-o-1]=d}t[r-8][8]=!a},U=function(a,f){for(var e=-1,u=r-1,o=7,d=0,c=k.getMaskFunction(f),p=r-1;p>0;p-=2)for(p==6&&(p-=1);;){for(var b=0;b<2;b+=1)if(t[u][p-b]==null){var C=!1;d<a.length&&(C=(a[d]>>>o&1)==1);var A=c(u,p-b);A&&(C=!C),t[u][p-b]=C,o-=1,o==-1&&(d+=1,o=7)}if(u+=e,u<0||r<=u){u-=e,e=-e;break}}},H=function(a,f){for(var e=0,u=0,o=0,d=new Array(f.length),c=new Array(f.length),p=0;p<f.length;p+=1){var b=f[p].dataCount,C=f[p].totalCount-b;u=Math.max(u,b),o=Math.max(o,C),d[p]=new Array(b);for(var A=0;A<d[p].length;A+=1)d[p][A]=255&a.getBuffer()[A+e];e+=b;var R=k.getErrorCorrectPolynomial(C),I=K(d[p],R.getLength()-1),S=I.mod(R);c[p]=new Array(R.getLength()-1);for(var A=0;A<c[p].length;A+=1){var X=A+S.getLength()-c[p].length;c[p][A]=X>=0?S.getAt(X):0}}for(var Z=0,A=0;A<f.length;A+=1)Z+=f[A].totalCount;for(var J=new Array(Z),Q=0,A=0;A<u;A+=1)for(var p=0;p<f.length;p+=1)A<d[p].length&&(J[Q]=d[p][A],Q+=1);for(var A=0;A<o;A+=1)for(var p=0;p<f.length;p+=1)A<c[p].length&&(J[Q]=c[p][A],Q+=1);return J},nr=function(a,f,e){for(var u=Y.getRSBlocks(a,f),o=G(),d=0;d<e.length;d+=1){var c=e[d];o.put(c.getMode(),4),o.put(c.getLength(),k.getLengthInBits(c.getMode(),a)),c.write(o)}for(var p=0,d=0;d<u.length;d+=1)p+=u[d].dataCount;if(o.getLengthInBits()>p*8)throw"code length overflow. ("+o.getLengthInBits()+">"+p*8+")";for(o.getLengthInBits()+4<=p*8&&o.put(0,4);o.getLengthInBits()%8!=0;)o.putBit(!1);for(;!(o.getLengthInBits()>=p*8||(o.put(g,8),o.getLengthInBits()>=p*8));)o.put(l,8);return H(o,u)};v.addData=function(a,f){f=f||"Byte";var e=null;switch(f){case"Numeric":e=$(a);break;case"Alphanumeric":e=W(a);break;case"Byte":e=V(a);break;case"Kanji":e=q(a);break;default:throw"mode:"+f}i.push(e),h=null},v.isDark=function(a,f){if(a<0||r<=a||f<0||r<=f)throw a+","+f;return t[a][f]},v.getModuleCount=function(){return r},v.make=function(){if(n<1){for(var a=1;a<40;a++){for(var f=Y.getRSBlocks(a,s),e=G(),u=0;u<i.length;u++){var o=i[u];e.put(o.getMode(),4),e.put(o.getLength(),k.getLengthInBits(o.getMode(),a)),o.write(e)}for(var d=0,u=0;u<f.length;u++)d+=f[u].dataCount;if(e.getLengthInBits()<=d*8)break}n=a}_(!1,y())},v.createTableTag=function(a,f){a=a||2,f=typeof f=="undefined"?a*4:f;var e="";e+='<table style="',e+=" border-width: 0px; border-style: none;",e+=" border-collapse: collapse;",e+=" padding: 0px; margin: "+f+"px;",e+='">',e+="<tbody>";for(var u=0;u<v.getModuleCount();u+=1){e+="<tr>";for(var o=0;o<v.getModuleCount();o+=1)e+='<td style="',e+=" border-width: 0px; border-style: none;",e+=" border-collapse: collapse;",e+=" padding: 0px; margin: 0px;",e+=" width: "+a+"px;",e+=" height: "+a+"px;",e+=" background-color: ",e+=v.isDark(u,o)?"#000000":"#ffffff",e+=";",e+='"/>';e+="</tr>"}return e+="</tbody>",e+="</table>",e},v.createSvgTag=function(a,f,e,u){var o={};typeof arguments[0]=="object"&&(o=arguments[0],a=o.cellSize,f=o.margin,e=o.alt,u=o.title),a=a||2,f=typeof f=="undefined"?a*4:f,e=typeof e=="string"?{text:e}:e||{},e.text=e.text||null,e.id=e.text?e.id||"qrcode-description":null,u=typeof u=="string"?{text:u}:u||{},u.text=u.text||null,u.id=u.text?u.id||"qrcode-title":null;var d=v.getModuleCount()*a+f*2,c,p,b,C,A="",R;for(R="l"+a+",0 0,"+a+" -"+a+",0 0,-"+a+"z ",A+='<svg version="1.1" xmlns="http://www.w3.org/2000/svg"',A+=o.scalable?"":' width="'+d+'px" height="'+d+'px"',A+=' viewBox="0 0 '+d+" "+d+'" ',A+=' preserveAspectRatio="xMinYMin meet"',A+=u.text||e.text?' role="img" aria-labelledby="'+F([u.id,e.id].join(" ").trim())+'"':"",A+=">",A+=u.text?'<title id="'+F(u.id)+'">'+F(u.text)+"</title>":"",A+=e.text?'<description id="'+F(e.id)+'">'+F(e.text)+"</description>":"",A+='<rect width="100%" height="100%" fill="white" cx="0" cy="0"/>',A+='<path d="',b=0;b<v.getModuleCount();b+=1)for(C=b*a+f,c=0;c<v.getModuleCount();c+=1)v.isDark(b,c)&&(p=c*a+f,A+="M"+p+","+C+R);return A+='" stroke="transparent" fill="black"/>',A+="</svg>",A},v.createDataURL=function(a,f){a=a||2,f=typeof f=="undefined"?a*4:f;var e=v.getModuleCount()*a+f*2,u=f,o=e-f;return er(e,e,function(d,c){if(u<=d&&d<o&&u<=c&&c<o){var p=Math.floor((d-u)/a),b=Math.floor((c-u)/a);return v.isDark(b,p)?0:1}else return 1})},v.createImgTag=function(a,f,e){a=a||2,f=typeof f=="undefined"?a*4:f;var u=v.getModuleCount()*a+f*2,o="";return o+="<img",o+=' src="',o+=v.createDataURL(a,f),o+='"',o+=' width="',o+=u,o+='"',o+=' height="',o+=u,o+='"',e&&(o+=' alt="',o+=F(e),o+='"'),o+="/>",o};var F=function(a){for(var f="",e=0;e<a.length;e+=1){var u=a.charAt(e);switch(u){case"<":f+="&lt;";break;case">":f+="&gt;";break;case"&":f+="&amp;";break;case'"':f+="&quot;";break;default:f+=u;break}}return f},ar=function(a){var f=1;a=typeof a=="undefined"?f*2:a;var e=v.getModuleCount()*f+a*2,u=a,o=e-a,d,c,p,b,C,A={"\u2588\u2588":"\u2588","\u2588 ":"\u2580"," \u2588":"\u2584","  ":" "},R={"\u2588\u2588":"\u2580","\u2588 ":"\u2580"," \u2588":" ","  ":" "},I="";for(d=0;d<e;d+=2){for(p=Math.floor((d-u)/f),b=Math.floor((d+1-u)/f),c=0;c<e;c+=1)C="\u2588",u<=c&&c<o&&u<=d&&d<o&&v.isDark(p,Math.floor((c-u)/f))&&(C=" "),u<=c&&c<o&&u<=d+1&&d+1<o&&v.isDark(b,Math.floor((c-u)/f))?C+=" ":C+="\u2588",I+=a<1&&d+1>=o?R[C]:A[C];I+=`
@@ -1313,6 +1505,7 @@ const cheer=()=>[392,523,659,784,1046].forEach((f,i)=>beep(f,.7,.16,'triangle',i
 const face=u=>`<div class="face"><svg class="dial" viewBox="0 0 200 200" aria-hidden="true">${rim}${ticks(84,90)}</svg>${qr(u)}</div>`;
 const screens={
   lobby(){stage.innerHTML=`<div class="lobby"><div id="lf"></div><div>${treats}<h1>${esc(S.title)}</h1><p class="how">Scan with your phone and type your team name. Same name means same team.</p><p class="url" id="lu"></p><ul class="chips" id="chips"></ul></div></div>`},
+  rules(){stage.innerHTML='<div class="house"><h1>House rules</h1>'+rulesList+'</div>'},
   intro(){stage.innerHTML=`<div class="intro"><div>${hourClock(12-(S.rounds-1-S.round))}</div><div><p class="meta">Round ${S.round+1} of ${S.rounds}</p><h1 style="--n:${S.roundName.length}">${esc(S.roundName)}</h1><p style="margin-top:1.4rem">${plural(S.count,'question')}${S.points!=null?', '+pts(S.points)+' each':''}</p>${S.note?`<p class="soft">${esc(S.note)}</p>`:''}</div></div>`},
   q(){
     const q=S.q;lastTick=99;
@@ -1325,14 +1518,13 @@ const screens={
     setTimeout(()=>{if($('rev'))$('rev').classList.add('still')},2200)},
   scores(){
     const T=S.teams,b4=[...T].sort((a,b)=>a.prev-b.prev||a.name.localeCompare(b.name)),max=Math.max(1,...T.map(t=>Math.max(t.total,t.before)));
-    stage.innerHTML=`<div class="score"><h1>${S.lastScores?'After the last round':`After round ${S.round+1} of ${S.rounds}`}</h1><ul class="board" id="board" style="--n:${T.length}">${T.map(t=>`<li data-t="${t.id}" style="--pos:${b4.indexOf(t)};--w:${Math.max(0,t.before)/max}"><span class="pos">${t.prev}</span><div class="lane"><div class="fill"></div><span class="nm">${esc(t.name)}</span></div><span class="plus">+${num(t.total-t.before)}</span><span class="tot">${num(t.before)}</span></li>`).join('')}</ul></div>`;
+    stage.innerHTML=`<div class="score"><div><h1>${S.lastScores?'After the last round':`After round ${S.round+1} of ${S.rounds}`}</h1><p id="gw"></p></div><ul class="board" id="board" style="--n:${T.length}">${T.map(t=>`<li data-t="${t.id}" style="--pos:${b4.indexOf(t)};--w:${Math.max(0,t.before)/max}"><span class="pos">${t.prev}</span><div class="lane"><div class="fill"></div><span class="nm">${esc(t.name)}</span></div><span class="plus">+${num(t.total-t.before)}</span><span class="tot">${num(t.before)}</span></li>`).join('')}</ul></div>`;
     const step=S.step;
     setTimeout(()=>{if(S.step===step&&$('board'))settle(true)},1300);
   },
   final(){
-    const T=S.teams,top=T.filter(t=>t.rank===1),pod=[T[1],T[0],T[2]],rest=T.slice(3);
-    stage.innerHTML=`<div class="final"><div><h1 style="--n:${top.map(t=>t.name).join(' & ').length}">${esc(top.map(t=>t.name).join(' & '))} ${top.length>1?'win':'wins'}!</h1><div class="pod">${pod.map((t,i)=>t?`<div class="p${[2,1,3][i]}"><span class="big">${nth(t.rank)}</span><b>${esc(t.name)}</b><span>${pts(t.total)}${t.crown?', won the tie-break':''}</span></div>`:'<span></span>').join('')}</div></div><div class="side">${toast}${rest.length?`<ul class="rest">${rest.map(t=>`<li><b>${t.rank}</b><span>${esc(t.name)}</span><b>${num(t.total)}</b></li>`).join('')}</ul>`:''}</div></div>`;
-    const step=S.step;setTimeout(()=>{if(S.step===step){fireworks();cheer()}},3400);
+    stage.innerHTML=`<div class="final" id="fin"><div class="won"><h1 id="fh"></h1><div class="pod" id="pod"></div></div><div class="side">${toast}<ul class="rest" id="rest"></ul></div><ul class="awards" id="aw"></ul></div>`;
+    const step=S.step;setTimeout(()=>{if(S.step===step&&S.phase==='final'){fireworks();cheer()}},3400);
   }
 };
 function settle(first){
@@ -1348,6 +1540,14 @@ function settle(first){
   });
 }
 const patch={
+  final(){            /* stays correct when you change a score, a bribe or a name afterwards */
+    const T=S.teams,top=T.filter(t=>t.rank===1).map(t=>t.name).join(' & '),many=T.filter(t=>t.rank===1).length>1,avg=t=>t.avg==null?'':t.avg.toFixed(1)+' s per answer';
+    const parts={fh:esc(top)+(many?' win!':' wins!'),
+      pod:[T[1],T[0],T[2]].map((t,i)=>t?`<div class="p${[2,1,3][i]}"><span class="big">${nth(t.rank)}</span><b>${esc(t.name)}</b><span>${pts(t.total)}${t.crown?', won the tie-break':''}</span><span>${avg(t)}</span></div>`:'<span></span>').join(''),
+      rest:T.slice(3).map(t=>`<li><b>${t.rank}</b><span>${esc(t.name)}<small>${avg(t)}</small></span><b>${num(t.total)}</b></li>`).join(''),aw:awardList()};
+    $('fh').style.setProperty('--n',top.length);
+    for(const k in parts)if($(k).dataset.h!==parts[k]){if($(k).dataset.h!=null)$('fin').classList.add('still');$(k).dataset.h=parts[k];$(k).innerHTML=parts[k]}
+  },
   lobby(){
     if($('lf').dataset.u!==S.url){$('lf').dataset.u=S.url;$('lf').innerHTML=S.url?face(S.url):'<p class="none">This laptop has no Wi-Fi address yet. Connect it to the same Wi-Fi as the phones, or turn off the VPN. The code appears by itself.</p>';$('lu').textContent=S.url?bare(S.url):''}
     $('chips').classList.toggle('many',S.teams.length>8);
@@ -1365,6 +1565,7 @@ const patch={
       [...$('marks').querySelectorAll('button')].forEach((b,i)=>b.onclick=()=>cmd('mark',{q:S.qkey,team:T[i].id,ok:!T[i].ok}))}
   },
   scores(){
+    const g=S.gold,h=g?`Golden Nonsense: “${esc(g.text)}” by <b>${esc(g.name)}</b>, +1`:'';if($('gw').dataset.h!==h){$('gw').dataset.h=h;$('gw').innerHTML=h}
     if($('board').classList.contains('go')){if($('board').children.length!==S.teams.length){built='';render()}else settle()}
   }
 };
@@ -1372,7 +1573,8 @@ function list(el,f,T=S.teams){const h=T.map(f).join('');if(el.dataset.h!==h){el.
 function render(){
   const key=S.step+S.phase+(S.qkey||''),wasLocked=built===key&&stage.dataset.locked==='1';
   $('title').textContent=S.phase==='lobby'?'':S.title;document.title=S.title;
-  $('where').textContent=S.phase==='lobby'||S.phase==='intro'||S.phase==='final'?'':S.round==='tb'?'Tie-break':`Round ${S.round+1} of ${S.rounds}: ${S.roundName}`;
+  $('where').textContent=S.round==null||S.phase==='intro'?'':S.round==='tb'?'Tie-break':`Round ${S.round+1} of ${S.rounds}: ${S.roundName}`;
+  const bar=track();if($('track').dataset.h!==bar){$('track').dataset.h=bar;$('track').innerHTML=bar}
   if(qrFor!==S.url){qrFor=S.url;$('cqr').innerHTML=qr(S.url);$('curl').textContent=bare(S.url)}
   $('corner').hidden=S.phase==='lobby'||S.phase==='final'||!S.url;$('top').classList.toggle('bare',S.phase==='lobby');
   if(built!==key){built=key;$('sky')&&$('sky').remove();screens[S.phase]()}
@@ -1380,13 +1582,14 @@ function render(){
   if(S.phase==='q'&&S.locked&&!wasLocked)bell();
   stage.dataset.locked=S.locked?'1':'';
   const inQ=S.phase==='q',open=inQ&&!S.locked;
-  $('bNext').textContent=S.phase==='lobby'?'Start the quiz':S.phase==='final'?'Done':S.phase==='intro'?'First question':open?'Lock answers'
+  $('bNext').textContent=S.phase==='lobby'?'Start the quiz':S.phase==='rules'?'Start round 1':S.phase==='final'?'Done':S.phase==='intro'?'First question':open?'Lock answers'
     :S.next==='q'?(S.round==='tb'||S.phase==='scores'?'Tie-break':'Next question'):S.next==='reveal'?(inQ?'Show the answers':'Next answer'):S.next==='scores'?'Show the scores':S.next==='intro'?`Start round ${S.round+2}`:'Show the winner';
   $('bNext').disabled=S.phase==='final'||(S.phase==='lobby'&&!S.teams.length);
   $('bBack').disabled=S.step===0;
   $('bPause').hidden=!(open||S.autoAt);$('bPause').textContent=S.paused?'Resume':'Pause';
   $('bMore').hidden=!inQ;$('bMore').textContent=S.locked?'Reopen, 15 s':'+15 s';
-  if(!$('panel').hidden)teamsPanel();
+  $('bEnd').hidden=S.round==null;$('bGold').hidden=S.phase!=='scores';
+  if(!$('panel').hidden){teamsPanel();nonsensePanel()}
 }
 
 /* ---------- fireworks: the twelve strokes of the clock fly out, a few times, behind the text ---------- */
@@ -1414,7 +1617,7 @@ function fireworks(){
 /* ---------- teams and settings ---------- */
 function openPanel(){
   const s=S.settings,p=$('panel');p.hidden=false;
-  p.innerHTML=`<button id="x" type="button">Close</button><h2>Teams</h2><div id="pt"></div><p class="hint">Edit a name and press Enter to rename. + and − correct a score.</p>
+  p.innerHTML=`<button id="x" type="button">Close</button><h2>Teams</h2><div id="pt"></div><p class="hint">Edit a name and press Enter to rename. + and − correct a score. Bribe is worth 1 point, once per team. Press it again to take it back.</p>
   <h2>Pace</h2><label for="secs">Time per question</label><select id="secs">${[15,20,30,45,60,90,0].map(n=>`<option value="${n}" ${n===s.seconds?'selected':''}>${n?n+' seconds':'No time limit'}</option>`).join('')}</select>
   <label class="chk"><input type="checkbox" id="auto" ${s.auto?'checked':''}><span><b>Autopilot.</b> Questions and answers move on by themselves. It always stops at the scores until you press the gold button.</span></label>
   <label class="chk"><input type="checkbox" id="snd" ${s.sound?'checked':''}><span>Sound on this screen</span></label>
@@ -1438,20 +1641,33 @@ function openPanel(){
   sure($('r1'),()=>cmd('restart').then(closePanel));sure($('r2'),()=>cmd('restart',{clear:true}).then(closePanel));
   delete $('pt').dataset.h;teamsPanel();$('x').focus();
 }
+/* the funniest wrong answer of the round */
+function openNonsense(){
+  const p=$('panel');p.hidden=false;
+  p.innerHTML='<button id="x" type="button">Close</button><h2>Golden Nonsense</h2><p class="hint">Pick the funniest wrong answer of this round. It earns 1 point. Press it again to take it back.</p><div id="gl"></div>';
+  $('x').onclick=closePanel;nonsensePanel();$('x').focus();
+}
+function nonsensePanel(){
+  const el=$('gl');if(!el)return;if(S.phase!=='scores')return closePanel();
+  const g=S.gold||{},h=JSON.stringify([S.wrong,g.q,g.team]);if(el.dataset.h===h)return;el.dataset.h=h;
+  el.innerHTML=S.wrong.length?S.wrong.map(w=>`<button type="button" class="${w.q===g.q&&w.team===g.team?'on':''}" aria-pressed="${w.q===g.q&&w.team===g.team}">“${esc(w.text)}”<span>${esc(w.name)}. ${esc(w.question)}</span></button>`).join(''):'<p>No wrong answers this round.</p>';
+  [...el.querySelectorAll('button')].forEach((b,i)=>{const w=S.wrong[i];b.onclick=()=>cmd('gold',{q:w.q,team:w.team})});
+}
 const closePanel=()=>{$('panel').hidden=true;$('panel').innerHTML=''};
 function sure(b,f){const t=b.textContent;let on=0;b.onclick=()=>{if(on){clearTimeout(on);on=0;b.textContent=t;f()}else{b.textContent='Sure? Press again';on=setTimeout(()=>{on=0;b.textContent=t},4000)}}}
 function teamsPanel(){
   const el=$('pt');if(!el||(el.contains(document.activeElement)&&document.activeElement.tagName==='INPUT'))return;
-  const T=S.teams,h=JSON.stringify(T.map(t=>[t.id,t.name,t.total]));if(el.dataset.h===h)return;el.dataset.h=h;
-  el.innerHTML=T.length?T.map(t=>`<div class="t"><input type="text" maxlength="28" value="${esc(t.name)}" aria-label="Team name"><button type="button" aria-label="Minus one point">−</button><button type="button" aria-label="Plus one point">+</button><button type="button">Remove</button><span class="hint">${pts(t.total)}</span></div>`).join(''):'<p>No teams yet.</p>';
+  const T=S.teams,h=JSON.stringify(T.map(t=>[t.id,t.name,t.total,t.bribed]));if(el.dataset.h===h)return;el.dataset.h=h;
+  el.innerHTML=T.length?T.map(t=>`<div class="t"><input type="text" maxlength="28" value="${esc(t.name)}" aria-label="Team name"><button type="button" aria-label="Minus one point">−</button><button type="button" aria-label="Plus one point">+</button><button type="button" class="${t.bribed?'on':''}" aria-pressed="${t.bribed}">Bribe</button><button type="button">Remove</button><span class="hint">${pts(t.total)}</span></div>`).join(''):'<p>No teams yet.</p>';
   [...el.querySelectorAll('.t')].forEach((r,i)=>{const t=T[i].id,b=r.querySelectorAll('button'),n=r.querySelector('input');
     n.onkeydown=e=>{if(e.key==='Enter')n.blur()};n.onchange=()=>cmd('rename',{team:t,name:n.value});
-    b[0].onclick=()=>cmd('adjust',{team:t,by:-1});b[1].onclick=()=>cmd('adjust',{team:t,by:1});sure(b[2],()=>cmd('remove',{team:t}))});
+    b[0].onclick=()=>cmd('adjust',{team:t,by:-1});b[1].onclick=()=>cmd('adjust',{team:t,by:1});b[2].onclick=()=>cmd('bribe',{team:t});sure(b[3],()=>cmd('remove',{team:t}))});
 }
 
 /* ---------- controls ---------- */
 const next=()=>{if(S&&!$('bNext').disabled)cmd('next',{step:S.step})},back=()=>{if(S)cmd('back',{step:S.step})};
 $('bNext').onclick=e=>{e.currentTarget.blur();next()};$('bBack').onclick=e=>{e.currentTarget.blur();back()};$('bPause').onclick=()=>cmd('pause');$('bMore').onclick=()=>cmd('more');
+$('bGold').onclick=()=>$('panel').hidden?S&&openNonsense():closePanel();sure($('bEnd'),()=>{if(S)cmd('finish',{step:S.step})});
 $('bPanel').onclick=()=>$('panel').hidden?S&&openPanel():closePanel();
 addEventListener('keydown',e=>{
   if(!$('panel').hidden){if(e.key==='Escape')closePanel();return}
