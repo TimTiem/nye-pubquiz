@@ -1260,12 +1260,13 @@ function render(){
   $('leave').hidden=S.phase==='q'&&!S.locked;
   if(built!==key){built=key;picked=null;sentDraft='';m.innerHTML='';m.className='';(screens[S.phase])(t);scrollTo(0,0)}
   const bar=track();if($('track').dataset.h!==bar){$('track').dataset.h=bar;$('track').innerHTML=bar}
+  if(S.phase==='lobby')$('wn').textContent=t.name;
   if(S.phase==='q')patchQ();
   if(S.phase==='reveal')reveal();
   if(S.phase==='scores'||S.phase==='final')table(t);
 }
 const screens={
-  lobby(t){m.className='mid';m.innerHTML=`<div class="wait">${treats}</div><h1>You’re in.</h1><p>Get your teammates to join with the same name: <b>${esc(t.name)}</b></p><p class="soft">The first question shows up here by itself.</p>`},
+  lobby(t){m.className='mid';m.innerHTML=`<div class="wait">${treats}</div><div><p>Welcome,</p><h1 id="wn"></h1></div><p>Good to have you here. Grab a drink and get your teammates to join with the same team name.</p><p class="soft">The quizmaster lets everyone in when all teams are here. This page moves on by itself.</p>`},
   rules(){m.className='mid';m.innerHTML='<h1>House rules</h1>'+rulesList},
   intro(){m.className='mid';m.innerHTML=`<div class="clock">${hourClock(12-(S.rounds-1-S.round))}</div><div><p>Round ${S.round+1} of ${S.rounds}</p><h1>${esc(S.roundName)}</h1></div><p>${plural(S.count,'question')}${S.points!=null?', '+pts(S.points)+' each':''}.</p>${S.note?`<p class="soft">${esc(S.note)}</p>`:''}`},
   q(){
@@ -1582,7 +1583,7 @@ function render(){
   if(S.phase==='q'&&S.locked&&!wasLocked)bell();
   stage.dataset.locked=S.locked?'1':'';
   const inQ=S.phase==='q',open=inQ&&!S.locked;
-  $('bNext').textContent=S.phase==='lobby'?'Start the quiz':S.phase==='rules'?'Start round 1':S.phase==='final'?'Done':S.phase==='intro'?'First question':open?'Lock answers'
+  $('bNext').textContent=S.phase==='lobby'?'Let the teams in':S.phase==='rules'?'Start the quiz':S.phase==='final'?'Done':S.phase==='intro'?'First question':open?'Lock answers'
     :S.next==='q'?(S.round==='tb'||S.phase==='scores'?'Tie-break':'Next question'):S.next==='reveal'?(inQ?'Show the answers':'Next answer'):S.next==='scores'?'Show the scores':S.next==='intro'?`Start round ${S.round+2}`:'Show the winner';
   $('bNext').disabled=S.phase==='final'||(S.phase==='lobby'&&!S.teams.length);
   $('bBack').disabled=S.step===0;
