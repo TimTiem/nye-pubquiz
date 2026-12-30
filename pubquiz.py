@@ -20,6 +20,10 @@ QUESTIONS: put a file called questions.json next to this one, or load it from
 
 Optional on a round or a question: "points", "seconds". See DUMMY below.
 
+SCORING: every right answer counts the same, unless "Speed scoring" is on in "Teams
+and settings". Then it works like Kahoot: 1000 points for an instant right answer,
+going down to 500 at the end of the clock. A question of 2 points is worth twice that.
+
 PICTURES: any question can show one. The question shows it zoomed in, the answer
 shows all of it. "zoom" (1 = no zoom), "focus" and "credit" are optional; "focus"
 is the point to zoom in on, in percent from the left and from the top:
@@ -81,6 +85,7 @@ DUMMY = {
     "tiebreak": {"q": "Dummy tie-break. Closest to 365 wins the quiz.", "closest": 365, "unit": "days"},
 }
 
+SPEED = 1000         # what 1 point becomes with speed scoring
 GRACE = 1.5          # seconds after zero in which a last-moment answer still counts
 POLL = 20            # seconds a phone's request waits for news
 COND = threading.Condition(threading.RLock())
@@ -254,9 +259,9 @@ def fresh(quiz, keep=None):
     return {"quiz": quiz, "key": keep.get("key") or secrets.token_urlsafe(6), "step": 0, "tb": False,
             "teams": {}, "answers": {}, "marks": {}, "deadline": None, "left": None, "secs": 0,
             "locked": False, "paused": False, "hurried": False, "autoAt": None,
-            "times": {}, "spots": {}, "opened": 0, "held": None, "started": None, "gold": {}, "ended": None,
+            "times": {}, "clocks": {}, "spots": {}, "opened": 0, "held": None, "started": None, "gold": {}, "ended": None,
             "own": False,           # questions loaded by hand from the settings panel
-            "settings": keep.get("settings") or {"seconds": 30, "auto": False, "url": "", "sound": True}}
+            "settings": dict({"seconds": 30, "auto": False, "url": "", "sound": True, "speed": False}, **(keep.get("settings") or {}))}
 
 
 def steps():
@@ -313,16 +318,31 @@ def correct(r, i):
     return res
 
 
+def unit():
+    return SPEED if G["settings"]["speed"] else 1
+
+
+def worth(r, i, team):
+    """What a right answer earns this team. Speed scoring is Kahoot's sum: 1 - (response time / question timer) / 2,
+    times the points, rounded. Under half a second earns everything, extra time from the quizmaster earns half."""
+    q, key = question_at(r, i), qkey(r, i)
+    if not G["settings"]["speed"]:
+        return q["points"]
+    secs = G["clocks"].get(key, G["settings"]["seconds"] if q["seconds"] is None else q["seconds"])
+    took = G["times"].get(key, {}).get(team, secs)      # marked right without an answer: as if it came in last
+    late = min(1, took / secs) if secs and took >= 0.5 else 0
+    return int(q["points"] * SPEED * (1 - late / 2) + 0.5)
+
+
 def totals(upto):
     """Points per team, counting only answers already shown on screen. Ending early counts every closed question."""
-    pts = {t: d["adj"] + (1 if d.get("bribe") else 0) for t, d in G["teams"].items()}
+    pts = {t: (d["adj"] + (1 if d.get("bribe") else 0)) * unit() for t, d in G["teams"].items()}
     for s in steps()[:upto + 1]:
         if s[0] == "reveal" and s[1] != "tb":
-            worth = question_at(s[1], s[2])["points"]
             for t, ok in correct(s[1], s[2]).items():
-                pts[t] += worth if ok else 0
+                pts[t] += worth(s[1], s[2], t) if ok else 0
         elif s[0] == "scores" and G["gold"].get(str(s[1]), {}).get("team") in pts:
-            pts[G["gold"][str(s[1])]["team"]] += 1
+            pts[G["gold"][str(s[1])]["team"]] += unit()
     return pts
 
 
@@ -471,7 +491,7 @@ def enter(step):
     if s[0] == "q":
         secs = question_at(s[1], s[2])["seconds"]
         secs = G["settings"]["seconds"] if secs is None else secs
-        G["secs"] = secs
+        G["secs"] = G["clocks"][qkey(s[1], s[2])] = secs
         G["deadline"] = time.time() + secs if secs else None
         G.update(opened=time.time(), held=None)
     plan_auto()
@@ -594,7 +614,7 @@ def shared():
     rounds = G["quiz"]["rounds"]
     out = {"v": "%s.%d" % (BOOT, VERSION), "phase": s[0], "step": G["step"],
            "title": G["quiz"]["title"], "rounds": len(rounds), "teams": standings(),
-           "paused": G["paused"], "left": G["left"], "plan": [len(r["questions"]) for r in rounds]}
+           "paused": G["paused"], "left": G["left"], "speed": G["settings"]["speed"], "plan": [len(r["questions"]) for r in rounds]}
     if len(s) > 1:
         r = s[1]
         out["round"] = r
@@ -644,9 +664,11 @@ def view(team=None):
     if s[0] in ("q", "reveal"):
         q, given = question_at(s[1], s[2]), G["answers"].get(base["qkey"], {})
         if team:
-            out["mine"] = {"raw": given.get(team), "text": show_answer(q, given.get(team)), "ok": marks.get(team)}
+            out["mine"] = {"raw": given.get(team), "text": show_answer(q, given.get(team)), "ok": marks.get(team),
+                           "got": worth(s[1], s[2], team) if marks.get(team) else 0}
         elif s[0] == "reveal":
-            out["teams"] = [dict(t, given=show_answer(q, given.get(t["id"])), ok=marks.get(t["id"])) for t in base["teams"]]
+            out["teams"] = [dict(t, given=show_answer(q, given.get(t["id"])), ok=marks.get(t["id"]),
+                                 got=worth(s[1], s[2], t["id"]) if marks.get(t["id"]) else 0) for t in base["teams"]]
     all_steps = steps()
     if s[0] in ("intro", "q"):      # pictures to fetch in advance: the rest of the round for the big screen, only the next one for a phone
         ahead = [question_at(x[1], x[2]) for x in all_steps[G["step"] + 1:] if x[0] == "q" and x[1] == s[1]]
@@ -670,7 +692,7 @@ def resume(old):
     """Pick a saved game up where it stopped. A running question restarts its clock, paused."""
     G["teams"] = old["teams"]
     if old.get("step"):
-        G.update({k: old[k] for k in ("quiz", "step", "tb", "answers", "marks", "locked", "times", "spots", "started", "gold", "ended", "own")
+        G.update({k: old[k] for k in ("quiz", "step", "tb", "answers", "marks", "locked", "times", "clocks", "spots", "started", "gold", "ended", "own")
                   if k in old})
         G.update(deadline=None, left=None, paused=False, autoAt=None, hurried=False, opened=time.time(), held=time.time())
         if here()[0] == "q" and not G["locked"]:
@@ -735,7 +757,7 @@ def answer(d):
         return {"ok": True}
     if given.get(team) != v:        # the time of the answer that counts; sending the same one again changes nothing
         took = (G["held"] or time.time()) - G["opened"]
-        G["times"].setdefault(qkey(s[1], s[2]), {})[team] = round(max(0, took), 1)
+        G["times"].setdefault(qkey(s[1], s[2]), {})[team] = round(max(0, took), 3)
         left = G["left"] if G["left"] is not None else G["deadline"] and G["deadline"] - time.time()
         if left is not None and G["secs"]:      # where the hand was, for the marker on the clock
             G["spots"].setdefault(qkey(s[1], s[2]), {})[team] = round(min(1, max(0, 1 - left / G["secs"])), 3)
@@ -832,7 +854,7 @@ def host(d):
             if not team.pop("bribe", None):
                 team["bribe"] = time.time()
             bump()
-            return {"ok": True, "msg": ("Bribe accepted, 1 point for " if team.get("bribe") else "Bribe taken back from ") + team["name"] + "."}
+            return {"ok": True, "msg": ("Bribe accepted, %d point%s for " % (unit(), "" if unit() == 1 else "s") if team.get("bribe") else "Bribe taken back from ") + team["name"] + "."}
     elif cmd == "gold":             # one per round; picking the same answer again takes it back
         pick = next((x for x in (nonsense(s[1]) if s[0] == "scores" else [])
                      if x["q"] == d.get("q") and x["team"] == d.get("team")), None)
@@ -849,7 +871,7 @@ def host(d):
                 row.pop(d.get("team"), None)
         bump()
     elif cmd == "settings":
-        for k, kind in (("seconds", int), ("auto", bool), ("url", str), ("sound", bool)):
+        for k, kind in (("seconds", int), ("auto", bool), ("url", str), ("sound", bool), ("speed", bool)):
             if k in d:
                 G["settings"][k] = kind(d[k])
         if "auto" in d and not G["paused"]:
@@ -1145,6 +1167,10 @@ const plural=(n,w)=>n+' '+w+(n===1?'':'s');
 const num=n=>Number.isInteger(n)?String(n):String(+n.toFixed(2));
 const nth=n=>n+(n%100>10&&n%100<14?'th':['th','st','nd','rd'][n%10]||'th');
 let S=null,offset=0;
+/* With speed scoring 1 point becomes 1000, and a fast answer earns more of them. */
+const unit=()=>S.speed?1000:1,worth=n=>(S.speed?'Up to ':'')+plural(+num(n*unit()),'point');
+const speedNote=()=>S.speed?'<div class="soft fast">A right answer is worth up to 1000 points. The faster you answer, the more you score.</div>':'';
+const mode=()=>S.speed&&['overview','reveal','scores'].includes(S.phase)?'speed':'';     /* these screens are drawn again when the scoring changes */
 // Fetches the pictures of the next questions, one at a time and in order, so they never hold up a click.
 // Phones first wait a random moment, so that they don't all ask at once.
 const got={};let queue=Promise.resolve();
@@ -1194,7 +1220,7 @@ function track(){
   return `<div class="track"><div aria-hidden="true">${S.plan.map((n,k)=>`<span style="flex:${n}">${Array.from({length:n},(_,i)=>`<i class="${k<r||(k===r&&i<asked)?'done':''}${k===r&&i===at?' now':''}"></i>`).join('')}</span>`).join('')}</div><p>${text}</p></div>`;
 }
 /* The rounds as clocks: each one is an hour closer to midnight, like the clock that opens the round. */
-const roundList=()=>S.list.map((r,i)=>`<li style="--i:${i}">${hourClock(12-(S.rounds-1-i))}<p><i>${i+1}</i><b>${esc(r.name)}</b>${r.points!=null&&r.points!==1?`<span>${plural(+num(r.points),'point')} each</span>`:''}</p></li>`).join('');
+const roundList=()=>S.list.map((r,i)=>`<li style="--i:${i}">${hourClock(12-(S.rounds-1-i))}<p><i>${i+1}</i><b>${esc(r.name)}</b>${r.points!=null&&r.points!==1?`<span>${worth(r.points)} each</span>`:''}</p></li>`).join('');
 const awardList=()=>S.awards.map((a,i)=>`<li style="--i:${i}" class="${a.teams.includes(S.you)?'me':''}"><h3>${esc(a.title)}</h3><b>${esc(a.who)}</b><p>${esc(a.text)}</p></li>`).join('');
 const players=()=>S.teams.filter(t=>!S.playing||S.playing.includes(t.id)),everyoneIn=()=>players().every(t=>t.in);
 const timeLeft=()=>S.locked?0:S.left!=null?S.left:S.deadline?Math.max(0,S.deadline-now()):null;
@@ -1274,7 +1300,7 @@ input::placeholder{color:#6f6654;font-weight:500}
 .ours b{display:block;font-size:26px;line-height:1.25;overflow-wrap:anywhere}
 .card .big{font-size:clamp(30px,8.6vw,40px);margin:2px 0 4px;overflow-wrap:anywhere}
 .card+.card{color:var(--soft)}.card+.card.yes{background:var(--gold);color:var(--black);border-radius:.3rem;padding:14px 18px}
-.rank{display:flex;align-items:center;gap:16px}.rank .big{font-size:clamp(56px,18vw,80px);line-height:1}.rank .art{height:88px;margin-left:auto}
+.rank{display:flex;align-items:center;gap:16px}.rank .big{flex:none;font-size:clamp(56px,18vw,80px);line-height:1}.rank .art{height:88px;margin-left:auto}
 .cheers{font-size:28px}
 .rules{display:grid;gap:18px}.rules li{grid-template-columns:38px 1fr;font-size:21px;line-height:1.3}.rules i{font-size:26px}
 .awards{display:grid;gap:20px;border-top:1px solid var(--line);padding-top:22px;margin-top:6px}.awards h3{font-size:21px}.awards b{font-size:19px}.awards .me b{color:var(--gold)}
@@ -1355,7 +1381,7 @@ const canPlay=()=>!S.playing||S.playing.includes(S.you);
 const pts=n=>plural(n,'point');
 
 function render(){
-  const t=mine(),key=S.step+S.phase+(S.qkey||'');
+  const t=mine(),key=S.step+S.phase+(S.qkey||'')+mode();
   ahead(S.phase==='q'?3000:500);
   $('top').hidden=false;$('tname').innerHTML=tag(t)+esc(t.name);store.set('name',t.name||'');
   $('tinfo').textContent=['lobby','rules','overview'].includes(S.phase)?plural(Math.max(1,t.phones),'phone'):num(t.total)+' pts, '+nth(t.rank);
@@ -1370,11 +1396,11 @@ function render(){
 const screens={
   lobby(t){m.className='mid';m.innerHTML=`<div class="wait">${treats}</div><div><p>Welcome,</p><h1 id="wn"></h1></div><p class="soft">Teammates join with the same team name.</p>`},
   rules(){m.className='mid';m.innerHTML='<h1>House rules</h1>'+rulesList},
-  overview(){m.className='mid';m.innerHTML=`<h1>Round overview</h1><ol class="rounds">${roundList()}</ol>`},
+  overview(){m.className='mid';m.innerHTML=`<h1>Round overview</h1>${speedNote()}<ol class="rounds">${roundList()}</ol>`},
   intro(){m.className='mid';m.innerHTML=`<div class="clock">${hourClock(12-(S.rounds-1-S.round))}</div><div><p>Round ${S.round+1}</p><h1>${esc(S.roundName)}</h1></div>`},
   q(){
     const q=S.q,play=canPlay();
-    m.innerHTML=`<div class="head"><p>${S.round==='tb'?'Tie-break':`Question ${S.index+1} of ${S.count}`}<br><span class="soft">${q.kind==='number'?'Closest wins':q.points&&q.points!==1?pts(q.points):''}</span></p>${dial()}</div>${pic(q)}<h2>${esc(q.text)}</h2><div id="ans" class="stack"></div><div id="say" class="stack" aria-live="polite"></div>`;
+    m.innerHTML=`<div class="head"><p>${S.round==='tb'?'Tie-break':`Question ${S.index+1} of ${S.count}`}<br><span class="soft">${q.kind==='number'?'Closest wins':q.points&&q.points!==1?worth(q.points):''}</span></p>${dial()}</div>${pic(q)}<h2>${esc(q.text)}</h2><div id="ans" class="stack"></div><div id="say" class="stack" aria-live="polite"></div>`;
     if(!play){$('ans').innerHTML='<p class="ours">This one is between the tied teams. Cheer for someone.</p>';return}
     if(q.kind==='mc'){
       $('ans').className='opts';
@@ -1401,21 +1427,21 @@ function patchQ(){
   }else if($('af'))$('af').hidden=S.locked;
   const done=a.raw!=null;
   const html=S.locked?`<div class="ours"><p>${everyoneIn()?'Everyone’s in.':'Time’s up.'} ${done?'Your team said':'No answer from your team.'}</p>${done?`<b>${esc(a.text)}</b>`:''}</div>`
-    :S.q.kind==='mc'?`<p class="soft">${done?'Answer in. You can still change it.':'One answer for the whole team.'}</p>`
-    :done?`<div class="ours"><p>Team answer</p><b>${esc(a.text)}</b><p class="soft">Send again to change it.</p></div>`
+    :S.q.kind==='mc'?`<p class="soft">${done?'Answer in. You can still change it'+(S.speed?', but a later answer scores less.':'.'):'One answer for the whole team.'}</p>`
+    :done?`<div class="ours"><p>Team answer</p><b>${esc(a.text)}</b><p class="soft">Send again to change it.${S.speed?' A later answer scores less.':''}</p></div>`
     :'<p class="soft">One answer for the whole team.</p>';
   if($('say').dataset.h!==html){$('say').dataset.h=html;$('say').innerHTML=html}
 }
 function reveal(){
   const a=S.mine||{},play=canPlay(),ok=a.ok,html=`${pic(S.q)}<h2>${esc(S.q.text)}</h2><div class="card"><p>Answer</p><div class="big">${esc(S.answer)}</div></div>`+
-  (play?`<div class="card ${ok?'yes':''}"><p>${a.raw!=null?'Your team said':'Your team did not answer'}</p>${a.raw!=null?`<div class="big">${esc(a.text)}</div>`:''}<p><b>${S.round==='tb'?(ok?'Closest. You win.':'Not the closest.'):ok?'+'+pts(S.q.points):S.q.kind==='number'&&a.raw!=null?'Not the closest':'No points'}</b></p></div>`:'');
+  (play?`<div class="card ${ok?'yes':''}"><p>${a.raw!=null?'Your team said':'Your team did not answer'}</p>${a.raw!=null?`<div class="big">${esc(a.text)}</div>`:''}<p><b>${S.round==='tb'?(ok?'Closest. You win.':'Not the closest.'):ok?'+'+pts(+num(a.got)):S.q.kind==='number'&&a.raw!=null?'Not the closest':'No points'}</b></p></div>`:'');
   if(m.dataset.h!==html||!m.firstChild){m.dataset.h=html;m.innerHTML=html}
 }
 function table(t){
   const fin=S.phase==='final',top=S.teams.filter(x=>x.rank===1),win=t.rank===1;
   m.innerHTML=(fin?`<div><h1>${win?(top.length>1?'Shared first place!':'You won!'):esc(top.map(x=>x.name).join(' & '))+(top.length>1?' win':' wins')}</h1></div>`:`<p>After round ${S.round+1}</p>`)+
   `<div class="rank"><span class="big">${nth(t.rank)}</span><span><b>${pts(num(t.total)==='1'?1:+num(t.total))}</b>${fin?'':`<br><span class="soft">+${num(t.total-t.before)} this round</span>`}</span>${fin?win?toast:oliebollen:''}</div>
-  <ul class="table">${S.teams.map(x=>`<li class="${x.id===S.you?'me':''}"><span>${x.rank}</span><span>${esc(x.name)}</span><span class="g">${fin?x.avg==null?'':x.avg.toFixed(1)+' s avg':'+'+num(x.total-x.before)}</span><span class="t">${num(x.total)}</span></li>`).join('')}</ul>${fin?`<ul class="awards">${awardList()}</ul><p class="cheers">Happy New Year!</p>`:(S.gold?`<p>So wrong it’s right: “${esc(S.gold.text)}” by <b>${esc(S.gold.name)}</b>, +1</p>`:'')}`;
+  <ul class="table">${S.teams.map(x=>`<li class="${x.id===S.you?'me':''}"><span>${x.rank}</span><span>${esc(x.name)}</span><span class="g">${fin?x.avg==null?'':x.avg.toFixed(1)+' s avg':'+'+num(x.total-x.before)}</span><span class="t">${num(x.total)}</span></li>`).join('')}</ul>${fin?`<ul class="awards">${awardList()}</ul><p class="cheers">Happy New Year!</p>`:(S.gold?`<p>So wrong it’s right: “${esc(S.gold.text)}” by <b>${esc(S.gold.name)}</b>, +${unit()}</p>`:'')}`;
 }
 setInterval(()=>{
   if(!S||S.phase!=='q'||built==='join')return;
@@ -1480,8 +1506,8 @@ body{display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
 
 .over{height:100%;display:grid;align-content:center;gap:min(3rem,5.4vh)}
 .over ol{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:2.4rem clamp(1.4rem,3.4vw,4.4rem)}
-.over li{animation:show .6s both;animation-delay:calc(.3s + var(--i)*.35s)}.over .dial{width:min(100%,32vh);margin-bottom:1.5rem}.over.two .dial{width:min(100%,15vh);margin-bottom:.8rem}
-.over i{display:block;font-style:normal;font-weight:800;font-size:2.1rem;line-height:1.12;margin-bottom:.2rem;color:var(--gold)}.over b{display:block;font-size:2.1rem;line-height:1.12;margin:0 0 .5rem;text-wrap:balance}.over span{font-size:1.35rem;color:var(--soft)}
+.over .fast{font-size:1.6rem;margin-top:max(-1.6rem,-3vh)}.over li{animation:show .6s both;animation-delay:calc(.3s + var(--i)*.35s)}.over .dial{width:min(100%,32vh);margin-bottom:1.5rem}.over.two .dial{width:min(100%,15vh);margin-bottom:.8rem}
+.over i{display:block;font-style:normal;font-weight:800;font-size:2.1rem;line-height:1.12;margin-bottom:.2rem;color:var(--gold)}.over b{display:block;font-size:2.1rem;line-height:1.12;margin:0 0 .5rem;text-wrap:balance}.over span{display:block;text-wrap:balance;font-size:1.35rem;color:var(--soft)}
 
 .q{height:100%;display:grid;grid-template:minmax(0,1fr) auto/minmax(0,1fr) min(24vw,38vh);gap:1.6rem 3rem}
 .qt,.rev h1{font-weight:600;color:inherit}
@@ -1511,20 +1537,21 @@ body{display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
 .marks button{width:100%;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr) 2.2rem;gap:1rem;align-items:center;text-align:left;background:none;border-radius:0;border-top:1px solid var(--line);padding:0;color:var(--soft);height:min(4.6rem,calc((var(--room,60vh) - 2rem)/var(--n)));font-size:min(1.5rem,calc((var(--room,60vh) - 2rem)/var(--n)*.36));animation:show .4s 1.3s both}
 .marks li:first-child button{border:0}
 .marks b,.marks span{overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:var(--lines,2);line-height:1.15;overflow-wrap:anywhere}
-.marks .ok{color:var(--gold)}
+.marks .ok{color:var(--gold)}.marks.speed button{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr) 3.6em}.marks.speed svg,.marks .got{justify-self:end}
 .marks svg{width:1.8rem;height:1.8rem;fill:none;stroke:currentColor;stroke-width:4;stroke-linecap:round;stroke-linejoin:round}
 .still *{animation:none!important}
 
 .score{height:100%;display:grid;grid-template-rows:auto minmax(0,1fr);gap:1.4rem}
 .score h1{font-size:clamp(2rem,calc(3.8*var(--u)),4.4rem)}
 #gw{min-height:1.8rem;margin-top:.5rem;font-size:1.25rem;color:var(--soft)}#gw b{color:var(--paper)}
-.board{position:relative;overflow:hidden auto;--h:max(1.5rem,min(6.2rem,calc(var(--room,50vh)/var(--n))))}
+.board{position:relative;overflow:hidden auto;--nm:34%;--h:max(1.5rem,min(6.2rem,calc(var(--room,50vh)/var(--n))))}
 .board li{position:absolute;left:0;right:0;height:calc(var(--h)*.87);display:grid;grid-template-columns:2rem minmax(0,1fr) 4rem 5rem;align-items:center;gap:1rem;transform:translateY(calc(var(--h)*var(--pos)));font-size:clamp(1rem,calc(var(--h)*.36),2.2rem)}
 .board.go li{transition:transform 1.1s cubic-bezier(.5,0,.2,1)}
+.board.speed{--nm:43%}.board.speed li{grid-template-columns:2rem minmax(0,1fr) 3.8em 4.6em}
 .board .pos{color:var(--soft)}
 .board .lane{height:100%;position:relative;display:flex;align-items:center}
-.board .fill{position:absolute;inset:18% 0 18% 36%;background:#7d6632;transform-origin:left;transform:scaleX(var(--w));transition:transform 1.4s cubic-bezier(.3,0,.2,1)}
-.board .nm{width:34%;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.board .fill{position:absolute;inset:18% 0 18% calc(var(--nm) + 2%);background:#7d6632;transform-origin:left;transform:scaleX(var(--w));transition:transform 1.4s cubic-bezier(.3,0,.2,1)}
+.board .nm{width:var(--nm);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .board .lead .fill{background:var(--gold)}.board .lead .nm,.board .lead .tot{color:var(--gold)}
 .board .plus{color:var(--soft);opacity:0;transition:opacity .4s;text-align:right}.board.go .plus{opacity:1}
 .board .tot{font-weight:600;font-size:1.45em;line-height:1;text-align:right}
@@ -1559,7 +1586,7 @@ body{display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
 
 @media (max-height:480px) and (min-width:761px){   /* a phone on its side */
   #top{min-height:0;padding-top:.8rem}#corner{display:none}#stage{padding-top:.8rem;padding-bottom:.6rem}
-  .house h1,.over h1{font-size:1.6rem}.house,.over{gap:.8rem}.house .rules li{font-size:1.25rem}.over i{font-size:1.1rem;margin:0}
+  .over .fast{font-size:1rem;margin:0}.house h1,.over h1{font-size:1.6rem}.house,.over{gap:.8rem}.house .rules li{font-size:1.25rem}.over i{font-size:1.1rem;margin:0}
   .score{gap:.6rem}.score>div{display:flex;align-items:baseline;gap:1.4rem}.score h1{flex:none;font-size:1.6rem}#gw{margin:0;min-height:0}.over .dial,.over.two .dial{width:min(100%,24vh);margin-bottom:.5rem}.over b{font-size:1.1rem;margin:0 0 .2rem}.over span{font-size:.95rem}
   .q{grid-template:minmax(0,1fr) auto/minmax(0,1fr) 30vh;gap:.4rem 2rem}.q .qt,.haspic .qt{font-size:1.3rem}.q aside{font-size:1rem}.q aside p{margin-top:.2rem}
   .opts,.haspic .opts{grid-template-columns:1fr 1fr;gap:.2rem 1.6rem;margin-top:.5rem}.opts li,.haspic .opts li{font-size:1.15rem;grid-template-columns:1.8rem 1fr}.type{margin-top:.5rem;font-size:1.1rem}.haspic{gap:0 1.4rem}.haspic .pic{height:38vh}
@@ -1570,7 +1597,7 @@ body{display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
   html{font-size:15px}body{overflow:auto;height:auto;min-height:100%}
   #top{min-height:0;flex-wrap:wrap;gap:.4rem 1rem;padding:1rem 1.2rem 0}#bar #bBack{margin:0}#corner{display:none}
   #stage{padding:1.2rem;overflow:visible}
-  .lobby,.intro,.rev,.final,.q{grid-template:none;height:auto;gap:1.4rem}.house,.over{height:auto}.over ol{grid-template-columns:1fr;gap:1.1rem}.over li{display:grid;grid-template-columns:4.4rem 1fr;gap:1.1rem;align-items:center}.over .dial,.over.two .dial{width:100%;margin:0}.over p{display:grid;grid-template-columns:1.8rem 1fr;align-items:baseline}.over i,.over b{font-size:1.35rem;margin:0}.over span{grid-column:2;font-size:1.1rem}.house h1,.over h1{font-size:2.4rem}.house,.over{gap:1.6rem}.house .rules{gap:1.2rem}.house .rules li{font-size:1.35rem}
+  .lobby,.intro,.rev,.final,.q{grid-template:none;height:auto;gap:1.4rem}.house,.over{height:auto}.over ol{grid-template-columns:1fr;gap:1.1rem}.over li{display:grid;grid-template-columns:4.4rem 1fr;gap:1.1rem;align-items:center}.over .dial,.over.two .dial{width:100%;margin:0}.over p{display:grid;grid-template-columns:1.8rem 1fr;align-items:baseline}.over i,.over b{font-size:1.35rem;margin:0}.over span{grid-column:2;font-size:1.1rem}.over .fast{font-size:1.1rem;margin:0}.house h1,.over h1{font-size:2.4rem}.house,.over{gap:1.6rem}.house .rules{gap:1.2rem}.house .rules li{font-size:1.35rem}
   .pod{height:20rem;flex:none}.awards{grid-auto-flow:row}#panel .t{grid-template-columns:repeat(4,auto) 1fr;margin-bottom:.9rem}#panel .t input{grid-column:1/-1}#panel .t .hint{align-self:center;text-align:right}
   .lobby .face{width:min(78vw,340px);margin:auto}.lobby .art{display:none}.side .art{flex:none;height:9rem}.intro>div:first-child{width:50vw;margin:auto}
   .q aside{width:44vw;margin:auto;order:-1}.opts{grid-template-columns:1fr}.haspic{display:block}.haspic .pic,.rev .pic{height:auto;width:100%;margin-bottom:1rem}.haspic .sq,.rev .sq{width:75%}
@@ -1640,7 +1667,7 @@ function beads(T,nr,fresh){
 const screens={
   lobby(){stage.innerHTML=`<div class="lobby"><div id="lf"></div><div>${treats}<h1>${esc(S.title)}</h1><p class="how">Scan and type your team name.</p><p class="url" id="lu"></p><ul class="chips" id="chips"></ul></div></div>`},
   rules(){stage.innerHTML='<div class="house"><h1>House rules</h1>'+rulesList+'</div>'},
-  overview(){const two=S.rounds>6;stage.innerHTML=`<div class="over${two?' two':''}" style="--n:${two?Math.ceil(S.rounds/2):S.rounds}"><h1>Round overview</h1><ol>${roundList()}</ol></div>`},
+  overview(){const two=S.rounds>6;stage.innerHTML=`<div class="over${two?' two':''}" style="--n:${two?Math.ceil(S.rounds/2):S.rounds}"><h1>Round overview</h1>${speedNote()}<ol>${roundList()}</ol></div>`},
   intro(){stage.innerHTML=`<div class="intro"><div>${hourClock(12-(S.rounds-1-S.round))}</div><div><p class="meta">Round ${S.round+1}</p><h1 style="--n:${S.roundName.length}">${esc(S.roundName)}</h1></div></div>`},
   q(){
     const q=S.q;lastTick=99;heard=null;
@@ -1649,11 +1676,11 @@ const screens={
       :`<p class="type">${q.kind==='number'?'Closest wins.':'Type your answer.'}</p>`}</div></div>
       <aside id="side">${dial()}<p id="qs"></p></aside><ul class="chips" id="chips"></ul></div>`;
   },
-  reveal(){stage.innerHTML=`<div class="rev" id="rev"><div style="--long:${long(S.q.text)}">${pic(S.q)}<h1>${esc(S.q.text)}</h1><div class="ans"><div class="big" style="--n:${S.answer.length}">${S.q.kind==='mc'?`<i>${letter(S.answerIndex)}</i> `:''}${esc(S.answer)}</div></div></div><ul class="marks" id="marks"></ul></div>`;
+  reveal(){stage.innerHTML=`<div class="rev" id="rev"><div style="--long:${long(S.q.text)}">${pic(S.q)}<h1>${esc(S.q.text)}</h1><div class="ans"><div class="big" style="--n:${S.answer.length}">${S.q.kind==='mc'?`<i>${letter(S.answerIndex)}</i> `:''}${esc(S.answer)}</div></div></div><ul class="marks ${mode()}" id="marks"></ul></div>`;
     setTimeout(()=>{if($('rev'))$('rev').classList.add('still')},2200)},
   scores(){
     const T=S.teams,b4=[...T].sort((a,b)=>a.prev-b.prev||a.name.localeCompare(b.name)),max=Math.max(1,...T.map(t=>Math.max(t.total,t.before)));
-    stage.innerHTML=`<div class="score"><div><h1>${S.lastScores?'After the last round':`After round ${S.round+1}`}</h1><p id="gw"></p></div><ul class="board" id="board" style="--n:${T.length}">${T.map(t=>`<li data-t="${t.id}" style="--pos:${b4.indexOf(t)};--w:${Math.max(0,t.before)/max}"><span class="pos">${t.prev}</span><div class="lane"><div class="fill"></div><span class="nm">${esc(t.name)}</span></div><span class="plus">+${num(t.total-t.before)}</span><span class="tot">${num(t.before)}</span></li>`).join('')}</ul></div>`;
+    stage.innerHTML=`<div class="score"><div><h1>${S.lastScores?'After the last round':`After round ${S.round+1}`}</h1><p id="gw"></p></div><ul class="board ${mode()}" id="board" style="--n:${T.length}">${T.map(t=>`<li data-t="${t.id}" style="--pos:${b4.indexOf(t)};--w:${Math.max(0,t.before)/max}"><span class="pos">${t.prev}</span><div class="lane"><div class="fill"></div><span class="nm">${esc(t.name)}</span></div><span class="plus">+${num(t.total-t.before)}</span><span class="tot">${num(t.before)}</span></li>`).join('')}</ul></div>`;
     room.observe($('board'));
     const step=S.step;
     setTimeout(()=>{if(S.step===step&&$('board'))settle(true)},1300);
@@ -1702,19 +1729,19 @@ const patch={
   },
   reveal(){
     const T=S.teams.filter(t=>t.ok!=null);$('marks').style.setProperty('--n',T.length);$('marks').style.setProperty('--lines',T.length>8?1:2);
-    const html=T.map(t=>`<li><button type="button" class="${t.ok?'ok':''}" title="Click to change this mark"><b>${esc(t.name)}</b><span>${t.given==null?'No answer':esc(t.given)}</span>${t.ok?tick:cross}</button></li>`).join('');
+    const html=T.map(t=>`<li><button type="button" class="${t.ok?'ok':''}" title="Click to change this mark"><b>${esc(t.name)}</b><span>${t.given==null?'No answer':esc(t.given)}</span>${!t.ok?cross:S.speed?`<b class="got">+${num(t.got)}</b>`:tick}</button></li>`).join('');
     if($('marks').dataset.h!==html){$('marks').dataset.h=html;$('marks').innerHTML=html;
       [...$('marks').querySelectorAll('button')].forEach((b,i)=>b.onclick=()=>cmd('mark',{q:S.qkey,team:T[i].id,ok:!T[i].ok}))}
   },
   scores(){
-    const g=S.gold,h=g?`So wrong it’s right: “${esc(g.text)}” by <b>${esc(g.name)}</b>, +1`:'';if($('gw').dataset.h!==h){$('gw').dataset.h=h;$('gw').innerHTML=h}
+    const g=S.gold,h=g?`So wrong it’s right: “${esc(g.text)}” by <b>${esc(g.name)}</b>, +${unit()}`:'';if($('gw').dataset.h!==h){$('gw').dataset.h=h;$('gw').innerHTML=h}
     if($('board').classList.contains('go')){if($('board').children.length!==S.teams.length){built='';render()}else settle()}
   }
 };
 function list(el,f,T=S.teams){const h=T.map(f).join('');if(el.dataset.h!==h){el.dataset.h=h;el.innerHTML=h}}
 function render(){
   ahead(0);
-  const key=S.step+S.phase+(S.qkey||''),wasLocked=built===key&&stage.dataset.locked==='1';
+  const key=S.step+S.phase+(S.qkey||'')+mode(),wasLocked=built===key&&stage.dataset.locked==='1';
   document.title=S.title;
   $('where').textContent=S.round==null||S.phase==='intro'||S.phase==='scores'?'':S.round==='tb'?'Tie-break':S.roundName;
   const bar=track();if($('track').dataset.h!==bar){$('track').dataset.h=bar;$('track').innerHTML=bar}
@@ -1760,7 +1787,8 @@ function fireworks(){
 /* ---------- teams and settings ---------- */
 function openPanel(){
   const s=S.settings,p=$('panel');p.hidden=false;
-  p.innerHTML=`<button id="x" type="button">Close</button><h2>Teams</h2><div id="pt"></div><p class="hint">Edit a name and press Enter to rename. + and − correct a score. Bribe is worth 1 point, once per team. Press it again to take it back. On the answer screen, click a team to change its mark.</p>
+  p.innerHTML=`<button id="x" type="button">Close</button><h2>Teams</h2><div id="pt"></div><p class="hint">Edit a name and press Enter to rename. + and − correct a score by <span class="u"></span>. Bribe is worth <span class="u"></span>, once per team. Press it again to take it back. On the answer screen, click a team to change its mark.</p>
+  <h2>Scoring</h2><label class="chk"><input type="checkbox" id="spd"><span><b>Speed scoring.</b> Fast answers earn more, like Kahoot: a right answer is worth 1000 points right away and 500 when the time is up. When this is off, every right answer counts the same. Switching recalculates all scores.</span></label>
   <h2>Pace</h2><label for="secs">Time per question</label><select id="secs">${[15,20,30,45,60,90,0].map(n=>`<option value="${n}" ${n===s.seconds?'selected':''}>${n?n+' seconds':'No time limit'}</option>`).join('')}</select>
   <label class="chk"><input type="checkbox" id="auto" ${s.auto?'checked':''}><span><b>Autopilot.</b> Questions and answers move on by themselves. It always stops at the scores until you press the gold button.</span></label>
   <label class="chk"><input type="checkbox" id="snd" ${s.sound?'checked':''}><span>Sound on this screen</span></label>
@@ -1771,6 +1799,7 @@ function openPanel(){
   <h2>Start over</h2><div class="row"><button id="r1" type="button">Keep teams, clear scores</button><button id="r2" type="button">Clear everything</button></div>`;
   if([...$('addr').options].some(o=>o.value===s.url))$('addr').value=s.url;
   $('x').onclick=closePanel;
+  $('spd').onchange=e=>cmd('settings',{speed:e.target.checked});
   $('secs').onchange=e=>cmd('settings',{seconds:+e.target.value});
   $('auto').onchange=e=>cmd('settings',{auto:e.target.checked});
   $('snd').onchange=e=>cmd('settings',{sound:e.target.checked});
@@ -1787,10 +1816,12 @@ function openPanel(){
 /* the funniest wrong answer of the round */
 function openNonsense(){
   const p=$('panel');p.hidden=false;
-  p.innerHTML='<button id="x" type="button">Close</button><h2>So wrong it’s right</h2><p class="hint">Pick the funniest wrong answer of this round. It earns 1 point. Press it again to take it back.</p><div id="gl"></div>';
+  p.innerHTML='<button id="x" type="button">Close</button><h2>So wrong it’s right</h2><p class="hint">Pick the funniest wrong answer of this round. It earns <span class="u"></span>. Press it again to take it back.</p><div id="gl"></div>';
   $('x').onclick=closePanel;nonsensePanel();$('x').focus();
 }
+function units(){document.querySelectorAll('#panel .u').forEach(e=>e.textContent=pts(unit()));if($('spd'))$('spd').checked=S.speed}
 function nonsensePanel(){
+  units();
   const el=$('gl');if(!el)return;if(S.phase!=='scores')return closePanel();
   const g=S.gold||{},h=JSON.stringify([S.wrong,g.q,g.team]);if(el.dataset.h===h)return;el.dataset.h=h;
   el.innerHTML=S.wrong.length?S.wrong.map(w=>`<button type="button" class="${w.q===g.q&&w.team===g.team?'on':''}" aria-pressed="${w.q===g.q&&w.team===g.team}">“${esc(w.text)}”<span>${esc(w.name)}. ${esc(w.question)}</span></button>`).join(''):'<p>No wrong answers this round.</p>';
@@ -1799,9 +1830,10 @@ function nonsensePanel(){
 const closePanel=()=>{$('panel').hidden=true;$('panel').innerHTML=''};
 function sure(b,f){const t=b.textContent;let on=0;b.onclick=()=>{if(on){clearTimeout(on);on=0;b.textContent=t;f()}else{b.textContent='Sure? Press again';on=setTimeout(()=>{on=0;b.textContent=t},4000)}}}
 function teamsPanel(){
+  units();
   const el=$('pt');if(!el||(el.contains(document.activeElement)&&document.activeElement.tagName==='INPUT'))return;
-  const T=S.teams,h=JSON.stringify(T.map(t=>[t.id,t.name,t.total,t.bribed]));if(el.dataset.h===h)return;el.dataset.h=h;
-  el.innerHTML=T.length?T.map(t=>`<div class="t"><input type="text" maxlength="28" value="${esc(t.name)}" aria-label="Team name"><button type="button" aria-label="Minus one point">−</button><button type="button" aria-label="Plus one point">+</button><button type="button" class="${t.bribed?'on':''}" aria-pressed="${t.bribed}">Bribe</button><button type="button">Remove</button><span class="hint">${pts(t.total)}</span></div>`).join(''):'<p>No teams yet.</p>';
+  const T=S.teams,h=JSON.stringify([S.speed,T.map(t=>[t.id,t.name,t.total,t.bribed])]);if(el.dataset.h===h)return;el.dataset.h=h;
+  el.innerHTML=T.length?T.map(t=>`<div class="t"><input type="text" maxlength="28" value="${esc(t.name)}" aria-label="Team name"><button type="button" aria-label="Minus ${pts(unit())}">−</button><button type="button" aria-label="Plus ${pts(unit())}">+</button><button type="button" class="${t.bribed?'on':''}" aria-pressed="${t.bribed}">Bribe</button><button type="button">Remove</button><span class="hint">${pts(t.total)}</span></div>`).join(''):'<p>No teams yet.</p>';
   [...el.querySelectorAll('.t')].forEach((r,i)=>{const t=T[i].id,b=r.querySelectorAll('button'),n=r.querySelector('input');
     n.onkeydown=e=>{if(e.key==='Enter')n.blur()};n.onchange=()=>cmd('rename',{team:t,name:n.value});
     b[0].onclick=()=>cmd('adjust',{team:t,by:-1});b[1].onclick=()=>cmd('adjust',{team:t,by:1});b[2].onclick=()=>cmd('bribe',{team:t});sure(b[3],()=>cmd('remove',{team:t}))});
