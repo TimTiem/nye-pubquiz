@@ -211,7 +211,7 @@ def fresh(quiz, keep=None):
     return {"quiz": quiz, "key": keep.get("key") or secrets.token_urlsafe(6), "step": 0, "tb": False,
             "teams": {}, "answers": {}, "marks": {}, "deadline": None, "left": None, "secs": 0,
             "locked": False, "paused": False, "hurried": False, "autoAt": None,
-            "times": {}, "opened": 0, "held": None, "started": None, "gold": {}, "ended": None,
+            "times": {}, "spots": {}, "opened": 0, "held": None, "started": None, "gold": {}, "ended": None,
             "settings": keep.get("settings") or {"seconds": 30, "auto": False, "url": "", "sound": True}}
 
 
@@ -443,6 +443,13 @@ def plan_auto():
         G["autoAt"] = time.time() + wait if wait else None
 
 
+def everyone_in():
+    s = here()
+    given = G["answers"].get(qkey(s[1], s[2]), {})
+    need = tied_leaders() if s[1] == "tb" else list(G["teams"])
+    return bool(need) and all(t in given for t in need)
+
+
 def lock_answers():
     clock(False)
     G.update(locked=True, paused=False, left=None)
@@ -485,13 +492,7 @@ def tick():
             s = here()
             if not G["paused"]:
                 if s[0] == "q" and not G["locked"]:
-                    given = G["answers"].get(qkey(s[1], s[2]), {})
-                    need = tied_leaders() if s[1] == "tb" else list(G["teams"])
-                    if G["settings"]["auto"] and not G["hurried"] and need and all(t in given for t in need):
-                        G["hurried"] = True
-                        G["deadline"] = min(G["deadline"] or now + 5, now + 5)
-                        bump()
-                    if G["deadline"] and now >= G["deadline"] + GRACE:
+                    if (everyone_in() and not G["hurried"]) or (G["deadline"] and now >= G["deadline"] + GRACE):
                         lock_answers()
                 elif G["autoAt"] and now >= G["autoAt"]:
                     advance()
@@ -571,6 +572,8 @@ def shared():
             out.update(deadline=G["deadline"], secs=G["secs"], locked=G["locked"], hurried=G["hurried"])
             for t in out["teams"]:
                 t["in"] = t["id"] in given
+                if t["in"]:
+                    t.update(at=G["spots"].get(key, {}).get(t["id"]), took=G["times"].get(key, {}).get(t["id"], 0))
         else:
             marks = correct(s[1], s[2])
             out["answer"] = show_answer(q, q["answer"])
@@ -609,7 +612,7 @@ def resume(old):
     """Pick a saved game up where it stopped. A running question restarts its clock, paused."""
     G["teams"] = old["teams"]
     if old.get("step"):
-        G.update({k: old[k] for k in ("quiz", "step", "tb", "answers", "marks", "locked", "times", "started", "gold", "ended")
+        G.update({k: old[k] for k in ("quiz", "step", "tb", "answers", "marks", "locked", "times", "spots", "started", "gold", "ended")
                   if k in old})
         G.update(deadline=None, left=None, paused=False, autoAt=None, hurried=False, opened=time.time(), held=time.time())
         if here()[0] == "q" and not G["locked"]:
@@ -675,6 +678,9 @@ def answer(d):
     if given.get(team) != v:        # the time of the answer that counts; sending the same one again changes nothing
         took = (G["held"] or time.time()) - G["opened"]
         G["times"].setdefault(qkey(s[1], s[2]), {})[team] = round(max(0, took), 1)
+        left = G["left"] if G["left"] is not None else G["deadline"] and G["deadline"] - time.time()
+        if left is not None and G["secs"]:      # where the hand was, for the marker on the clock
+            G["spots"].setdefault(qkey(s[1], s[2]), {})[team] = round(min(1, max(0, 1 - left / G["secs"])), 3)
     given[team] = v
     bump()
     save()          # on disk before the phone hears "answer in"
@@ -735,7 +741,7 @@ def host(d):
         bump()
     elif cmd == "more":
         if s[0] == "q":
-            G["hurried"] = True
+            G["hurried"] = everyone_in()        # reopened with every answer in: let the clock run this time
             if G["locked"]:
                 clock(True)
                 G.update(locked=False, autoAt=None, deadline=time.time() + 15, secs=max(G["secs"], 15))
@@ -776,7 +782,7 @@ def host(d):
     elif cmd == "remove":
         G["teams"].pop(d.get("team"), None)
         G["gold"] = {r: x for r, x in G["gold"].items() if x["team"] != d.get("team")}
-        for book in (G["answers"], G["marks"], G["times"]):
+        for book in (G["answers"], G["marks"], G["times"], G["spots"]):
             for row in book.values():
                 row.pop(d.get("team"), None)
         bump()
@@ -1067,7 +1073,7 @@ const at=(a,r)=>{const t=(a-90)*Math.PI/180;return (100+r*Math.cos(t)).toFixed(2
 const wedge=(a,b,r)=>b-a>=359.9?`M100 ${100-r}A${r} ${r} 0 1 1 99.99 ${100-r}Z`:`M100 100L${at(a,r)}A${r} ${r} 0 ${b-a>180?1:0} 1 ${at(b,r)}Z`;
 const ticks=(r1,r2)=>Array.from({length:12},(_,i)=>`<path d="M${at(i*30,i?r1:r1-5)}L${at(i*30,r2)}" stroke="#e2b655" stroke-width="${i?3:7}" stroke-linecap="round"/>`).join('');
 const rim='<circle cx="100" cy="100" r="97.5" fill="#0a0908" stroke="#e2b655" stroke-width="3"/>';
-const dial=cls=>`<svg class="dial ${cls||''}" viewBox="0 0 200 200" role="img" aria-label="Time left">${rim}<path class="w"/>${ticks(83,89)}<path class="h" stroke="#f7f0e1" stroke-width="5" stroke-linecap="round"/><circle cx="100" cy="100" r="37" fill="#0a0908"/><text class="n" x="100" y="102" font-size="42" fill="#f7f0e1"></text></svg>`;
+const dial=cls=>`<svg class="dial ${cls||''}" viewBox="0 0 200 200" role="img" aria-label="Time left">${rim}<path class="w"/>${ticks(83,89)}<path class="h" stroke="#f7f0e1" stroke-width="5" stroke-linecap="round"/><circle cx="100" cy="100" r="37" fill="#0a0908"/><text class="n" x="100" y="102" font-size="42" fill="#f7f0e1"></text><g class="beads"></g></svg>`;
 function setDial(el,left,total,text){
   if(!el)return;
   const f=total?Math.max(0,Math.min(1,left/total)):0,a=360*(1-f);
@@ -1102,6 +1108,7 @@ function track(){
   return `<div class="track"><div aria-hidden="true">${S.plan.map((n,k)=>`<span style="flex:${n}">${Array.from({length:n},(_,i)=>`<i class="${k<r||(k===r&&i<asked)?'done':''}${k===r&&i===at?' now':''}"></i>`).join('')}</span>`).join('')}</div><p>${text}</p></div>`;
 }
 const awardList=()=>S.awards.map((a,i)=>`<li style="--i:${i}" class="${a.teams.includes(S.you)?'me':''}"><h3>${esc(a.title)}</h3><b>${esc(a.who)}</b><p>${esc(a.text)}</p></li>`).join('');
+const players=()=>S.teams.filter(t=>!S.playing||S.playing.includes(t.id)),everyoneIn=()=>players().every(t=>t.in);
 const timeLeft=()=>S.locked?0:S.left!=null?S.left:S.deadline?Math.max(0,S.deadline-now()):null;
 
 async function post(path,body){
@@ -1297,7 +1304,7 @@ function patchQ(){
     [...$('ans').children].forEach((b,i)=>{b.classList.toggle('on',i===on);b.setAttribute('aria-pressed',i===on);b.disabled=S.locked});
   }else if($('af'))$('af').hidden=S.locked;
   const done=a.raw!=null;
-  const html=S.locked?`<div class="ours"><p>${done?'Time’s up. Your team said':'Time’s up. No answer from your team.'}</p>${done?`<b>${esc(a.text)}</b>`:''}</div>`
+  const html=S.locked?`<div class="ours"><p>${everyoneIn()?'Everyone’s in.':'Time’s up.'} ${done?'Your team said':'No answer from your team.'}</p>${done?`<b>${esc(a.text)}</b>`:''}</div>`
     :S.q.kind==='mc'?`<p class="soft">${done?'Answer in. Anyone in your team can still change it.':'One tap counts for the whole team.'}</p>`
     :done?`<div class="ours"><p>Team answer</p><b>${esc(a.text)}</b><p class="soft">Send again to change it.</p></div>`
     :'<p class="soft">One answer for the whole team.</p>';
@@ -1363,6 +1370,8 @@ body{display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
 .chips li{font-weight:600;font-size:1.45rem}
 .chips li small{font-weight:500;font-size:1rem;color:var(--soft);margin-left:.5rem}
 .q .chips:has(li:nth-child(8)){gap:.2rem 1.6rem}.q .chips:has(li:nth-child(8)) li{font-size:1.15rem}
+.q .dial{overflow:visible}.beads .new{animation:show .5s both}
+.q .chips i{display:inline-grid;place-items:center;width:1.6em;height:1.6em;margin-right:.5em;border-radius:50%;background:var(--paper);color:var(--black);font:700 .68em/1 Josefin,system-ui,sans-serif;vertical-align:.18em}
 .q .chips li{color:#8d8470}.q .chips li.in{color:var(--gold)}
 .lobby .chips{margin-top:2.2rem}.lobby .many{gap:.3rem 1.6rem;margin-top:1.4rem}.lobby .many li{font-size:1.15rem}.lobby .many small{font-size:.85rem}
 
@@ -1489,8 +1498,8 @@ const long=t=>Math.min(1.6,Math.max(0,(t.length-45)/70)).toFixed(2);
 const pts=n=>plural(+num(n),'point');
 const tick='<svg viewBox="0 0 24 24" aria-label="right"><path d="M4 13l5 5L20 6"/></svg>',cross='<svg viewBox="0 0 24 24" aria-label="wrong"><path d="M6 6l12 12M18 6L6 18"/></svg>';
 
-/* ---------- sound: a tick in the last five seconds, a bell when time is up ---------- */
-let ac=null,lastTick=99;
+/* ---------- sound: a pling when a team answers, a tick in the last five seconds, a bell when it closes ---------- */
+let ac=null,lastTick=99,heard=null;
 const wakeAudio=()=>{try{ac=ac||new (window.AudioContext||webkitAudioContext)();if(ac.state==='suspended')ac.resume()}catch(e){}};
 addEventListener('pointerdown',wakeAudio);addEventListener('keydown',wakeAudio);
 function beep(f,len,vol,type,when=0){
@@ -1499,17 +1508,25 @@ function beep(f,len,vol,type,when=0){
   o.type=type||'sine';o.frequency.value=f;g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.0001,t+len);
   o.connect(g).connect(ac.destination);o.start(t);o.stop(t+len);
 }
-const bell=()=>[523,1046,1390].forEach((f,i)=>beep(f,1.6-i*.4,.22-i*.05));
+const bell=(when=0)=>[523,1046,1390].forEach((f,i)=>beep(f,1.6-i*.4,.22-i*.05,'sine',when));
+const pling=()=>[1319,1760].forEach((f,i)=>beep(f,.5,.18,'triangle',i*.09));
 const cheer=()=>[392,523,659,784,1046].forEach((f,i)=>beep(f,.7,.16,'triangle',i*.11));
 
 /* ---------- screens ---------- */
 const face=u=>`<div class="face"><svg class="dial" viewBox="0 0 200 200" aria-hidden="true">${rim}${ticks(84,90)}</svg>${qr(u)}</div>`;
+/* A numbered bead per team on the rim, where the hand was when they answered. Close ones slide apart so each stays readable. */
+function beads(T,nr,fresh){
+  const B=T.filter(t=>nr[t.id]).sort((a,b)=>a.at-b.at||nr[a.id]-nr[b.id]),A=[];
+  B.forEach((t,i)=>A.push(Math.max(t.at*360,i?A[i-1]+11:5)));
+  for(let i=A.length-1,top=355;i>=0;i--,top-=11)A[i]=Math.min(A[i],top);
+  return B.map((t,i)=>`<g transform="translate(${at(A[i],97.5)})"><g class="${fresh.includes(t.id)?'new':''}"><circle r="9" fill="#f7f0e1" stroke="#0a0908" stroke-width="2"/><text y=".8" font-size="11" fill="#0a0908">${nr[t.id]}</text></g></g>`).join('');
+}
 const screens={
   lobby(){stage.innerHTML=`<div class="lobby"><div id="lf"></div><div>${treats}<h1>${esc(S.title)}</h1><p class="how">Scan with your phone and type your team name. Same name means same team.</p><p class="url" id="lu"></p><ul class="chips" id="chips"></ul></div></div>`},
   rules(){stage.innerHTML='<div class="house"><h1>House rules</h1>'+rulesList+'</div>'},
   intro(){stage.innerHTML=`<div class="intro"><div>${hourClock(12-(S.rounds-1-S.round))}</div><div><p class="meta">Round ${S.round+1} of ${S.rounds}</p><h1 style="--n:${S.roundName.length}">${esc(S.roundName)}</h1><p style="margin-top:1.4rem">${plural(S.count,'question')}${S.points!=null?', '+pts(S.points)+' each':''}</p>${S.note?`<p class="soft">${esc(S.note)}</p>`:''}</div></div>`},
   q(){
-    const q=S.q;lastTick=99;
+    const q=S.q;lastTick=99;heard=null;
     stage.innerHTML=`<div class="q"><div style="--long:${long(q.text)}"><p class="meta">${S.round==='tb'?'Tie-break':`Question ${S.index+1} of ${S.count}`}${q.points?', '+pts(q.points):''}</p><h1 class="qt">${esc(q.text)}</h1>${
       q.kind==='mc'?`<ol class="opts" style="--n:${Math.max(...q.options.map(o=>o.length))}">${q.options.map((o,i)=>`<li><i>${letter(i)}</i><span>${esc(o)}</span></li>`).join('')}</ol>`
       :`<p class="type">${q.kind==='number'?'Closest wins. Type a number on your phone'+(q.unit?', in '+esc(q.unit):'')+'.':'Type your answer on your phone.'}</p>`}</div>
@@ -1555,9 +1572,12 @@ const patch={
     list($('chips'),t=>`<li>${esc(t.name)}<small>${plural(t.phones,'phone')}</small></li>`);
   },
   q(){
-    const P=S.teams.filter(t=>!S.playing||S.playing.includes(t.id)),n=P.filter(t=>t.in).length;
-    list($('chips'),t=>`<li class="${t.in?'in':''}">${esc(t.name)}</li>`,P);
-    $('qs').textContent=S.locked?'Time’s up':S.paused?'Paused':n===P.length&&n?'Everyone’s in':n+' of '+plural(P.length,'team')+' in';
+    const P=players(),ids=P.filter(t=>t.in).map(t=>t.id),n=ids.length,fresh=heard?ids.filter(i=>!heard.includes(i)):[],nr={};
+    P.filter(t=>t.at!=null).sort((a,b)=>a.took-b.took||a.at-b.at).forEach((t,i)=>nr[t.id]=i+1);
+    list($('chips'),t=>`<li class="${t.in?'in':''}">${nr[t.id]?`<i>${nr[t.id]}</i>`:''}${esc(t.name)}</li>`,P);
+    const g=stage.querySelector('.beads'),h=beads(P,nr,[]);if(g.dataset.h!==h){g.dataset.h=h;g.innerHTML=beads(P,nr,fresh)}
+    if(fresh.length)pling();heard=ids;
+    $('qs').textContent=n===P.length&&n?'Everyone’s in':S.locked?'Time’s up':S.paused?'Paused':n+' of '+plural(P.length,'team')+' in';
   },
   reveal(){
     const T=S.teams.filter(t=>t.ok!=null);$('marks').style.setProperty('--n',T.length+.6);$('marks').style.setProperty('--lines',T.length>8?1:2);
@@ -1580,7 +1600,7 @@ function render(){
   $('corner').hidden=S.phase==='lobby'||S.phase==='final'||!S.url;$('top').classList.toggle('bare',S.phase==='lobby');
   if(built!==key){built=key;$('sky')&&$('sky').remove();screens[S.phase]()}
   (patch[S.phase]||(()=>{}))();
-  if(S.phase==='q'&&S.locked&&!wasLocked)bell();
+  if(S.phase==='q'&&S.locked&&!wasLocked)bell(everyoneIn()?.4:0);
   stage.dataset.locked=S.locked?'1':'';
   const inQ=S.phase==='q',open=inQ&&!S.locked;
   $('bNext').textContent=S.phase==='lobby'?'Let the teams in':S.phase==='rules'?'Start the quiz':S.phase==='final'?'Done':S.phase==='intro'?'First question':open?'Lock answers'
