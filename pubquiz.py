@@ -19,12 +19,24 @@ QUESTIONS: put a file called questions.json next to this one, or load it from
     {"q": "Closest wins",  "closest": 1907, "unit": ""}
 
 Optional on a round or a question: "points", "seconds". See DUMMY below.
+
+PICTURES: any question can show one. The question shows it zoomed in, the answer
+shows all of it. "zoom" (1 = no zoom), "focus" and "credit" are optional; "focus"
+is the point to zoom in on, in percent from the left and from the top:
+
+    {"q": "What is this?", "answer": "A cow", "image": "https://...",
+     "zoom": 3, "focus": [40, 25], "credit": "Photo: name, licence"}
+
+"photo" (optional) holds the picture itself as "data:image/jpeg;base64,...". The app
+then serves it, and only uses the "image" link if its own copy is gone.
 """
 import argparse
 import base64
+import binascii
 import copy
 import difflib
 import functools
+import hashlib
 import json
 import os
 import re
@@ -84,6 +96,7 @@ HOSTED = bool(os.environ.get("PORT"))       # running on a web host instead of a
 PUBLIC = os.environ.get("RENDER_EXTERNAL_URL", "")
 WIPED = {"blank": False, "touched": False, "restored": 0}   # did the web host lose our game?
 CACHE = {"v": None, "base": None}
+PHOTOS = {}          # name -> (type, bytes): pictures that came inside the question file. Not part of G, so never in a backup
 
 
 # ---------------------------------------------------------------- questions
@@ -100,6 +113,21 @@ def clean_quiz(raw):
         for f in ("points", "seconds"):
             if out[f] is not None and (isinstance(out[f], bool) or not isinstance(out[f], (int, float)) or out[f] < 0):
                 raise ValueError('%s: "%s" must be a number.' % (where, f))
+        if src.get("image") or src.get("photo"):
+            pic, link = str(src.get("photo") or src["image"]).strip(), str(src.get("image") or "").strip()
+            if pic.startswith("data:"):
+                pic = keep_photo(pic, where)
+            if not link.startswith("https://"):
+                link = ""
+            if not (link or pic.startswith("/pic/")):
+                raise ValueError(where + ': "image" must be a link that starts with https://')
+            zoom, focus = src.get("zoom", 1), src.get("focus", [50, 50])
+            if isinstance(zoom, bool) or not isinstance(zoom, (int, float)) or not 1 <= zoom <= 20:
+                raise ValueError(where + ': "zoom" must be a number from 1 to 20.')
+            if not (isinstance(focus, list) and len(focus) == 2
+                    and all(isinstance(x, (int, float)) and not isinstance(x, bool) and 0 <= x <= 100 for x in focus)):
+                raise ValueError(where + ': "focus" must be two numbers from 0 to 100, like [40, 25].')
+            out.update(image=pic, link=link, zoom=zoom, focus=focus, credit=str(src.get("credit", "") or ""))
         if "options" in src:
             opts = [str(o) for o in src["options"]] if isinstance(src["options"], list) else []
             if not 2 <= len(opts) <= 6:
@@ -133,6 +161,20 @@ def clean_quiz(raw):
         if quiz["tiebreak"]["kind"] != "number":
             raise ValueError('Tie-break: use a "closest" question.')
     return quiz
+
+
+def keep_photo(data, where):
+    """Take a picture out of the question file and return the address where the app serves it."""
+    m = re.match(r"data:(image/(?:jpeg|png|webp));base64,", data)
+    try:
+        body = base64.b64decode(data[m.end():], validate=True) if m else b""
+    except (binascii.Error, ValueError):
+        body = b""
+    if not body:
+        raise ValueError(where + ': "photo" must be a jpeg, png or webp as data:image/...;base64,...')
+    name = hashlib.sha256(body).hexdigest()[:16]
+    PHOTOS[name] = (m.group(1), body)
+    return "/pic/" + name
 
 
 def number(text):
@@ -568,6 +610,9 @@ def shared():
         out.update(index=s[2], qkey=key, playing=tied_leaders() if s[1] == "tb" else None,
                    q={"text": q["q"], "kind": q["kind"], "points": q["points"],
                       "options": q.get("options"), "unit": q.get("unit", "")})
+        if q.get("image"):
+            out["q"].update(image=q["image"], link=q.get("link", ""), credit=q["credit"] if s[0] == "reveal" else "",
+                            zoom=q["zoom"] if s[0] == "q" else 1, focus=q["focus"])
         if s[0] == "q":
             out.update(deadline=G["deadline"], secs=G["secs"], locked=G["locked"], hurried=G["hurried"])
             for t in out["teams"]:
@@ -596,6 +641,8 @@ def view(team=None):
         out["you"] = team
         return out
     all_steps = steps()
+    if s[0] == "intro":     # let the big screen fetch this round's pictures in advance
+        out["pics"] = [q["image"] for q in G["quiz"]["rounds"][s[1]]["questions"] if q.get("image")]
     out.update(settings=G["settings"], url=join_url(), addrs=ADDRS, port=PORT, hosted=HOSTED,
                next=all_steps[G["step"] + 1][0] if G["step"] + 1 < len(all_steps) else None,
                lastScores=s[0] == "scores" and G["step"] == last_scores(), autoAt=G["autoAt"],
@@ -829,7 +876,7 @@ class Handler(BaseHTTPRequestHandler):
         body = body.encode("utf-8") if isinstance(body, str) else body
         try:
             self.send_response(code)
-            self.send_header("Content-Type", kind + ("; charset=utf-8" if "font" not in kind else ""))
+            self.send_header("Content-Type", kind + ("" if kind.startswith(("font", "image")) else "; charset=utf-8"))
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", cache)
             self.end_headers()
@@ -858,6 +905,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(page(HOST_HTML), "text/html")
         if u.path.startswith("/font/") and u.path[6:] in FONTS:
             return self.send(base64.b64decode(FONTS[u.path[6:]]), "font/woff2", cache="max-age=86400")
+        if u.path.startswith("/pic/") and u.path[5:] in PHOTOS:
+            kind, body = PHOTOS[u.path[5:]]
+            return self.send(body, kind, cache="max-age=86400")
         if u.path == "/api/ping":
             return self.send({"app": "pubquiz", "version": os.environ.get("RENDER_GIT_COMMIT", "")[:7]})
         if u.path == "/api/teams":
@@ -1061,6 +1111,19 @@ button:disabled{opacity:.45;cursor:default}
 
 COMMON_JS = r'''const $=i=>document.getElementById(i);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+/* ---------- picture: zoomed in on the focus point while guessing, whole at the answer ---------- */
+// A picture that fails gets two more tries, spread out so that all phones don't ask at the same moment.
+// The last try uses the web link, for when the app restarted and lost its own copy.
+function picFail(im){
+  const n=+(im.dataset.n||0);
+  if(n>1)return im.parentNode.classList.add('gone');
+  im.dataset.n=n+1;
+  setTimeout(()=>{im.src=n&&im.dataset.link||im.src},700+Math.random()*1800);
+}
+const pic=q=>{
+  if(!q.image)return '';
+  const z=q.zoom||1,at=c=>z>1?Math.min(100,Math.max(0,(c-50/z)/(1-1/z))).toFixed(1):50;
+  return `<figure class="pic${S.phase==='q'?'':' all'}"><img src="${esc(q.image)}" alt="" data-link="${esc(q.link||'')}" style="transform:scale(${z});transform-origin:${at(q.focus[0])}% ${at(q.focus[1])}%" onerror="picFail(this)"><figcaption>${esc(q.credit||'')}</figcaption></figure>`};
 const letter=i=>'ABCDEF'[i];
 const plural=(n,w)=>n+' '+w+(n===1?'':'s');
 const num=n=>Number.isInteger(n)?String(n):String(+n.toFixed(2));
@@ -1173,6 +1236,11 @@ input::placeholder{color:#6f6654;font-weight:500}
 .stack{display:grid;gap:10px}
 .err{background:var(--red);border-radius:.3rem;padding:12px 14px}
 .head{display:grid;grid-template-columns:1fr 84px;gap:14px;align-items:center}
+.pic{position:relative;overflow:hidden;aspect-ratio:4/3;border-radius:.6rem;background:#0008;margin:0}
+.pic img{display:block;width:100%;height:100%;object-fit:cover}.pic.all img{object-fit:contain}
+.pic figcaption{position:absolute;right:0;bottom:0;padding:.2em .6em;background:#000a;font-size:.8rem;border-radius:.6rem 0 0 0}.pic figcaption:empty{display:none}
+.pic.gone::after{content:"The picture did not load. Check the internet connection.";position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:1rem}
+.pic{height:min(27vh,68vw);width:auto;margin:auto}
 .opts{display:grid;gap:12px}
 .opt{display:grid;grid-template-columns:44px 1fr;align-items:center;gap:12px;width:100%;min-height:66px;padding:10px 14px;background:none;border:1.5px solid var(--gold);text-align:left;font-weight:600;font-size:19px;line-height:1.25}
 .opt i{font-style:normal;font-size:22px;text-align:center;color:var(--gold)}
@@ -1278,7 +1346,7 @@ const screens={
   intro(){m.className='mid';m.innerHTML=`<div class="clock">${hourClock(12-(S.rounds-1-S.round))}</div><div><p>Round ${S.round+1} of ${S.rounds}</p><h1>${esc(S.roundName)}</h1></div><p>${plural(S.count,'question')}${S.points!=null?', '+pts(S.points)+' each':''}.</p>${S.note?`<p class="soft">${esc(S.note)}</p>`:''}`},
   q(){
     const q=S.q,play=canPlay();
-    m.innerHTML=`<div class="head"><p>${S.round==='tb'?'Tie-break':`Question ${S.index+1} of ${S.count}`}<br><span class="soft">${q.kind==='number'?'Closest wins':q.points?pts(q.points):''}</span></p>${dial()}</div><h2>${esc(q.text)}</h2><div id="ans" class="stack"></div><div id="say" class="stack" aria-live="polite"></div>`;
+    m.innerHTML=`<div class="head"><p>${S.round==='tb'?'Tie-break':`Question ${S.index+1} of ${S.count}`}<br><span class="soft">${q.kind==='number'?'Closest wins':q.points?pts(q.points):''}</span></p>${dial()}</div>${pic(q)}<h2>${esc(q.text)}</h2><div id="ans" class="stack"></div><div id="say" class="stack" aria-live="polite"></div>`;
     if(!play){$('ans').innerHTML='<p class="ours">This one is between the tied teams. Cheer for someone.</p>';return}
     if(q.kind==='mc'){
       $('ans').className='opts';
@@ -1311,7 +1379,7 @@ function patchQ(){
   if($('say').dataset.h!==html){$('say').dataset.h=html;$('say').innerHTML=html}
 }
 function reveal(){
-  const a=S.mine||{},play=canPlay(),ok=a.ok,html=`<p>${S.round==='tb'?'Tie-break':`Question ${S.index+1} of ${S.count}`}</p><h2>${esc(S.q.text)}</h2><div class="card"><p>Answer</p><div class="big">${esc(S.answer)}</div></div>`+
+  const a=S.mine||{},play=canPlay(),ok=a.ok,html=`<p>${S.round==='tb'?'Tie-break':`Question ${S.index+1} of ${S.count}`}</p>${pic(S.q)}<h2>${esc(S.q.text)}</h2><div class="card"><p>Answer</p><div class="big">${esc(S.answer)}</div></div>`+
   (play?`<div class="card ${ok?'yes':''}"><p>${a.raw!=null?'Your team said':'Your team did not answer'}</p>${a.raw!=null?`<div class="big">${esc(a.text)}</div>`:''}<p><b>${S.round==='tb'?(ok?'Closest. You win.':'Not the closest.'):ok?'+'+pts(S.q.points):S.q.kind==='number'&&a.raw!=null?'Not the closest':'No points'}</b></p></div>`:'');
   if(m.dataset.h!==html||!m.firstChild){m.dataset.h=html;m.innerHTML=html}
 }
@@ -1390,6 +1458,14 @@ body{display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
 .opts li{display:grid;grid-template-columns:3.4rem 1fr;align-items:baseline;font-size:calc(2.5rem - var(--s)*1.1rem);font-weight:600;line-height:1.2}
 .opts i{font-style:normal;color:var(--gold)}
 .type{margin-top:2rem;font-size:1.6rem}
+.pic{position:relative;overflow:hidden;aspect-ratio:4/3;border-radius:.6rem;background:#0008;margin:0}
+.pic img{display:block;width:100%;height:100%;object-fit:cover}.pic.all img{object-fit:contain}
+.pic figcaption{position:absolute;right:0;bottom:0;padding:.2em .6em;background:#000a;font-size:.8rem;border-radius:.6rem 0 0 0}.pic figcaption:empty{display:none}
+.pic.gone::after{content:"The picture did not load. Check the internet connection.";position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:1rem}
+.haspic{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 3rem;align-items:center;--long:1.6!important}
+.haspic .pic{height:min(54vh,34vw)}.haspic .qt{font-size:clamp(1.5rem,calc(2.25*var(--u)),2.8rem);line-height:1.15}
+.haspic .opts{grid-template-columns:1fr;gap:.7rem;margin-top:1.4rem}.haspic .opts li{font-size:clamp(1.3rem,calc(1.75*var(--u)),2rem)}
+.rev .pic{height:min(35vh,34vw);max-width:100%;margin-bottom:1.4rem;animation:show .5s both}.rev .pic~h1{font-size:clamp(1.3rem,calc(1.9*var(--u)),2.2rem)}.rev .pic~.ans{margin-top:1.2rem}.rev .pic~.ans .big{font-size:clamp(1.8rem,calc(4.2*var(--u)),4.6rem)}
 .q aside{align-self:center;text-align:center;font-size:1.3rem;font-weight:700}.q aside p{margin-top:1rem}
 .q .chips{grid-column:1/-1}
 .last .dial{animation:beat 1s infinite}@keyframes beat{0%{transform:scale(1.05)}40%{transform:none}}
@@ -1457,7 +1533,7 @@ body{display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
   .lobby,.intro,.rev,.final,.q{grid-template:none;height:auto;gap:1.4rem}.house{height:auto}.house .rules li{grid-template-columns:2.6rem 1fr;font-size:1.25rem}.house .rules i{font-size:1.8rem}
   .pod{height:20rem;flex:none}.awards{grid-auto-flow:row}#panel .t{grid-template-columns:repeat(4,auto) 1fr;margin-bottom:.9rem}#panel .t input{grid-column:1/-1}#panel .t .hint{align-self:center;text-align:right}
   .lobby .face{width:min(78vw,340px);margin:auto}.lobby .art{display:none}.side .art{flex:none;height:9rem}.intro>div:first-child{width:50vw;margin:auto}
-  .q aside{width:44vw;margin:auto;order:-1}.opts{grid-template-columns:1fr}
+  .q aside{width:44vw;margin:auto;order:-1}.opts{grid-template-columns:1fr}.haspic{display:block}.haspic .pic,.rev .pic{height:auto;width:100%;margin-bottom:1rem}
   #here{flex-basis:100%}#title{display:none}.track{flex-wrap:wrap;gap:.3rem}.track div{width:100%}
   .marks button{height:3.6rem;font-size:1rem}.board li{grid-template-columns:1.8rem minmax(0,1fr) 2.2rem 2.6rem;gap:.5rem;font-size:1rem}.board .nm{width:100%}.board .fill{inset:auto 0 0;height:4px}.board{height:calc(var(--h)*var(--n));--h:4rem}
   #bar{position:sticky;bottom:0;flex-wrap:wrap;padding:.7rem}#say{flex-basis:100%;order:-1}#say:empty{display:none}#bar .go{flex:1 0 auto;min-height:3.6rem;padding:0 1rem}
@@ -1527,12 +1603,12 @@ const screens={
   intro(){stage.innerHTML=`<div class="intro"><div>${hourClock(12-(S.rounds-1-S.round))}</div><div><p class="meta">Round ${S.round+1} of ${S.rounds}</p><h1 style="--n:${S.roundName.length}">${esc(S.roundName)}</h1><p style="margin-top:1.4rem">${plural(S.count,'question')}${S.points!=null?', '+pts(S.points)+' each':''}</p>${S.note?`<p class="soft">${esc(S.note)}</p>`:''}</div></div>`},
   q(){
     const q=S.q;lastTick=99;heard=null;
-    stage.innerHTML=`<div class="q"><div style="--long:${long(q.text)}"><p class="meta">${S.round==='tb'?'Tie-break':`Question ${S.index+1} of ${S.count}`}${q.points?', '+pts(q.points):''}</p><h1 class="qt">${esc(q.text)}</h1>${
+    stage.innerHTML=`<div class="q"><div class="${q.image?'haspic':''}" style="--long:${long(q.text)}">${pic(q)}<div><p class="meta">${S.round==='tb'?'Tie-break':`Question ${S.index+1} of ${S.count}`}${q.points?', '+pts(q.points):''}</p><h1 class="qt">${esc(q.text)}</h1>${
       q.kind==='mc'?`<ol class="opts" style="--n:${Math.max(...q.options.map(o=>o.length))}">${q.options.map((o,i)=>`<li><i>${letter(i)}</i><span>${esc(o)}</span></li>`).join('')}</ol>`
-      :`<p class="type">${q.kind==='number'?'Closest wins. Type a number on your phone'+(q.unit?', in '+esc(q.unit):'')+'.':'Type your answer on your phone.'}</p>`}</div>
+      :`<p class="type">${q.kind==='number'?'Closest wins. Type a number on your phone'+(q.unit?', in '+esc(q.unit):'')+'.':'Type your answer on your phone.'}</p>`}</div></div>
       <aside id="side">${dial()}<p id="qs"></p></aside><ul class="chips" id="chips"></ul></div>`;
   },
-  reveal(){stage.innerHTML=`<div class="rev" id="rev"><div style="--long:${long(S.q.text)}"><p class="meta">${S.round==='tb'?'Tie-break':`Answer ${S.index+1} of ${S.count}`}</p><h1>${esc(S.q.text)}</h1><div class="ans"><p>Answer${S.q.kind==='mc'?' '+letter(S.answerIndex):''}</p><div class="big" style="--n:${S.answer.length}">${esc(S.answer)}</div></div></div><ul class="marks" id="marks"></ul></div>`;
+  reveal(){stage.innerHTML=`<div class="rev" id="rev"><div style="--long:${long(S.q.text)}"><p class="meta">${S.round==='tb'?'Tie-break':`Answer ${S.index+1} of ${S.count}`}</p>${pic(S.q)}<h1>${esc(S.q.text)}</h1><div class="ans"><p>Answer${S.q.kind==='mc'?' '+letter(S.answerIndex):''}</p><div class="big" style="--n:${S.answer.length}">${esc(S.answer)}</div></div></div><ul class="marks" id="marks"></ul></div>`;
     setTimeout(()=>{if($('rev'))$('rev').classList.add('still')},2200)},
   scores(){
     const T=S.teams,b4=[...T].sort((a,b)=>a.prev-b.prev||a.name.localeCompare(b.name)),max=Math.max(1,...T.map(t=>Math.max(t.total,t.before)));
@@ -1557,6 +1633,7 @@ function settle(first){
     (function run(){const f=Math.min(1,(performance.now()-t0)/1100);out.textContent=num(Math.round((from+(t.total-from)*f)*(f<1?1:100))/(f<1?1:100));if(f<1)requestAnimationFrame(run)})();
   });
 }
+const got={};   // pictures fetched in advance
 const patch={
   final(){            /* stays correct when you change a score, a bribe or a name afterwards */
     const T=S.teams,top=T.filter(t=>t.rank===1).map(t=>t.name).join(' & '),many=T.filter(t=>t.rank===1).length>1,avg=t=>t.avg==null?'':t.avg.toFixed(1)+' s per answer';
@@ -1592,6 +1669,7 @@ const patch={
 };
 function list(el,f,T=S.teams){const h=T.map(f).join('');if(el.dataset.h!==h){el.dataset.h=h;el.innerHTML=h}}
 function render(){
+  (S.pics||[]).forEach(u=>{if(!got[u])(got[u]=new Image()).src=u});
   const key=S.step+S.phase+(S.qkey||''),wasLocked=built===key&&stage.dataset.locked==='1';
   $('title').textContent=S.phase==='lobby'?'':S.title;document.title=S.title;
   $('where').textContent=S.round==null||S.phase==='intro'?'':S.round==='tb'?'Tie-break':`Round ${S.round+1} of ${S.rounds}: ${S.roundName}`;
