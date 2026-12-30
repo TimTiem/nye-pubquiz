@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: nye-pubquiz
+    runtime: python
+    plan: free
+    region: frankfurt
+    buildCommand: "true"
+    startCommand: python pubquiz.py
+    healthCheckPath: /api/ping
+    autoDeployTrigger: "off"
+    envVars:
+      - key: QUIZMASTER_CODE
+        sync: false
