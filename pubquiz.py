@@ -1110,7 +1110,7 @@ button:disabled{opacity:.45;cursor:default}
 :focus-visible{outline:3px solid var(--gold);outline-offset:3px}
 .dial{display:block;width:100%;height:auto}
 .art{display:block}
-.rules li{display:grid;align-items:baseline}.rules i{font-style:normal;font-weight:800;color:var(--gold)}.rules b{display:block}.rules span{color:var(--soft)}
+.rules li{display:grid;align-items:baseline}.rules i{font-style:normal;font-weight:800;color:var(--gold)}
 .track{color:var(--soft)}.track div{display:flex;gap:.55rem}.track div>span{display:flex;gap:2px}
 .track i{flex:1;height:3px;background:#3d3628}.track i.done{background:#8a7038}.track i.now{background:var(--gold)}
 .awards h3{font-weight:800;color:var(--gold)}.awards b{display:block;overflow-wrap:anywhere}.awards p{color:var(--soft);overflow-wrap:anywhere}
@@ -1166,12 +1166,8 @@ const plate=ball(51,98,1)+ball(112,98,-1)+ball(81,48,1)+'<path d="M6 127Q82 137 
 const glass=(x,y,a)=>`<g transform="translate(${x} ${y}) rotate(${a})"><path d="M-12-56L12-56C12-26 10-8 0-2C-10-8-12-26-12-56Z" fill="#e2b655"/><g fill="#0a0908"><circle cx="-3" cy="-18" r="1.7"/><circle cx="4" cy="-30" r="2"/><circle cx="-4" cy="-42" r="1.6"/><circle cx="3" cy="-49" r="1.2"/></g><path d="M-15-78C-17-34-14-6 0 2C14-6 17-34 15-78M0 2V54M-16 58Q0 50 16 58" fill="none" stroke="#f7f0e1" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></g>`;
 const picture=(w,h,body)=>`<svg class="art" viewBox="0 0 ${w} ${h}" aria-hidden="true">${body}</svg>`;
 const oliebollen=picture(164,136,plate),treats=picture(222,142,plate+glass(196,80.5,0)),toast=picture(150,170,glass(36.5,108,17)+glass(113.5,108,-17)+'<path d="M75 20V7M61 23L53 12M89 23L97 12" stroke="#e2b655" stroke-width="3" stroke-linecap="round"/>');
-const RULES=[
-  ['The Quizmaster is always right,','especially when he is wrong.'],
-  ['Bribery is legal, once.','Each team may bribe the Quizmaster one time tonight with a drink, a snack or a compliment. A good bribe earns 1 point.'],
-  ['The Golden Nonsense.','After each round, the funniest wrong answer earns 1 point.'],
-  ['No phones for searching.','Anyone caught must make a toast to the Quizmaster.']];
-const rulesList='<ol class="rules">'+RULES.map(([a,b],i)=>`<li><i>${i+1}</i><p><b>${a}</b> <span>${b}</span></p></li>`).join('')+'</ol>';
+const RULES=['The Quizmaster is always right.','Bribery is legal, once.','The Golden Nonsense.','No phones for searching.'];
+const rulesList='<ol class="rules">'+RULES.map((r,i)=>`<li><i>${i+1}</i><b>${r}</b></li>`).join('')+'</ol>';
 /* How far along we are: a dash per question, grouped per round. */
 function track(){
   if(S.round==null||S.round==='tb')return'';
@@ -1183,7 +1179,7 @@ function track(){
   return `<div class="track"><div aria-hidden="true">${S.plan.map((n,k)=>`<span style="flex:${n}">${Array.from({length:n},(_,i)=>`<i class="${k<r||(k===r&&i<asked)?'done':''}${k===r&&i===at?' now':''}"></i>`).join('')}</span>`).join('')}</div><p>${text}</p></div>`;
 }
 /* The rounds as clocks: each one is an hour closer to midnight, like the clock that opens the round. */
-const roundList=()=>S.list.map((r,i)=>`<li style="--i:${i}">${hourClock(12-(S.rounds-1-i))}<p><b>${esc(r.name)}</b><span>${plural(r.count,'question')}${r.points!=null&&r.points!==1?', '+(plural(+num(r.points),'point')+' each').replace(/ /g,'\u00a0'):''}</span></p></li>`).join('');
+const roundList=()=>S.list.map((r,i)=>`<li style="--i:${i}">${hourClock(12-(S.rounds-1-i))}<p><i>${i+1}</i><b>${esc(r.name)}</b>${r.points!=null&&r.points!==1?`<span>${plural(+num(r.points),'point')} each</span>`:''}</p></li>`).join('');
 const awardList=()=>S.awards.map((a,i)=>`<li style="--i:${i}" class="${a.teams.includes(S.you)?'me':''}"><h3>${esc(a.title)}</h3><b>${esc(a.who)}</b><p>${esc(a.text)}</p></li>`).join('');
 const players=()=>S.teams.filter(t=>!S.playing||S.playing.includes(t.id)),everyoneIn=()=>players().every(t=>t.in);
 const timeLeft=()=>S.locked?0:S.left!=null?S.left:S.deadline?Math.max(0,S.deadline-now()):null;
@@ -1265,12 +1261,12 @@ input::placeholder{color:#6f6654;font-weight:500}
 .card+.card{color:var(--soft)}.card+.card.yes{background:var(--gold);color:var(--black);border-radius:.3rem;padding:14px 18px}
 .rank{display:flex;align-items:center;gap:16px}.rank .big{font-size:clamp(56px,18vw,80px);line-height:1}.rank .art{height:88px;margin-left:auto}
 .cheers{font-size:28px}
-.rules{display:grid;gap:18px}.rules li{grid-template-columns:34px 1fr;font-size:18px;line-height:1.35}.rules i{font-size:26px}
+.rules{display:grid;gap:18px}.rules li{grid-template-columns:38px 1fr;font-size:21px;line-height:1.3}.rules i{font-size:26px}
 .awards{display:grid;gap:20px;border-top:1px solid var(--line);padding-top:22px;margin-top:6px}.awards h3{font-size:21px}.awards b{font-size:19px}.awards .me b{color:var(--gold)}
 .table li{display:grid;grid-template-columns:28px 1fr auto auto;gap:10px;align-items:baseline;padding:11px 0;font-size:19px;border-top:1px solid var(--line)}
 .table li:first-child{border:0}.table li.me{color:var(--gold);font-weight:700}
 .table .g{font-size:14px;opacity:.8}.table .t{font-weight:700;min-width:2ch;text-align:right}
-.rounds{display:grid;gap:18px}.rounds li{display:grid;grid-template-columns:58px 1fr;gap:16px;align-items:center}.rounds b{display:block;font-size:20px;line-height:1.2}.rounds span{color:var(--soft)}
+.rounds{display:grid;gap:18px}.rounds li{display:grid;grid-template-columns:58px 1fr;gap:16px;align-items:center}.rounds p{display:grid;grid-template-columns:26px 1fr;align-items:baseline;font-size:20px;line-height:1.2}.rounds i{font-style:normal;font-weight:800;color:var(--gold)}.rounds span{grid-column:2;font-size:17px;margin-top:3px;color:var(--soft)}
 .clock{width:min(52vw,210px);margin:0 auto}.wait .art{width:min(58vw,230px);margin:0 auto 14px}
 </style></head><body>
 <div id="top" hidden><div><b id="tname"></b><span id="tinfo"></span></div><button id="leave" type="button">Switch team</button></div>
@@ -1358,8 +1354,8 @@ function render(){
 const screens={
   lobby(t){m.className='mid';m.innerHTML=`<div class="wait">${treats}</div><div><p>Welcome,</p><h1 id="wn"></h1></div><p class="soft">Teammates join with the same team name.</p>`},
   rules(){m.className='mid';m.innerHTML='<h1>House rules</h1>'+rulesList},
-  overview(){m.className='mid';m.innerHTML=`<ol class="rounds">${roundList()}</ol>`},
-  intro(){m.className='mid';m.innerHTML=`<div class="clock">${hourClock(12-(S.rounds-1-S.round))}</div><div><p>Round ${S.round+1}</p><h1>${esc(S.roundName)}</h1></div>${S.note?`<p class="soft">${esc(S.note)}</p>`:''}`},
+  overview(){m.className='mid';m.innerHTML=`<h1>Round overview</h1><ol class="rounds">${roundList()}</ol>`},
+  intro(){m.className='mid';m.innerHTML=`<div class="clock">${hourClock(12-(S.rounds-1-S.round))}</div><div><p>Round ${S.round+1}</p><h1>${esc(S.roundName)}</h1></div>`},
   q(){
     const q=S.q,play=canPlay();
     m.innerHTML=`<div class="head"><p>${S.round==='tb'?'Tie-break':`Question ${S.index+1} of ${S.count}`}<br><span class="soft">${q.kind==='number'?'Closest wins':q.points&&q.points!==1?pts(q.points):''}</span></p>${dial()}</div>${pic(q)}<h2>${esc(q.text)}</h2><div id="ans" class="stack"></div><div id="say" class="stack" aria-live="polite"></div>`;
@@ -1460,16 +1456,16 @@ body{display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
 .lobby .chips{margin-top:2.2rem}.lobby .many{gap:.3rem 1.6rem;margin-top:1.4rem}.lobby .many li{font-size:1.15rem}.lobby .many small{font-size:.85rem}
 
 .intro{height:100%;display:grid;grid-template-columns:min(40vw,calc(100vh - 14rem)) minmax(0,1fr);gap:4rem;align-items:center}
-.intro h1{font-size:clamp(2.4rem,calc((6.4 - max(0,var(--n) - 24)*.075)*var(--u)),7.4rem)}.intro p{font-size:1.6rem}.intro .meta{margin-bottom:.8rem}.intro .soft{margin-top:1rem}
+.intro h1{font-size:clamp(2.4rem,calc((6.4 - max(0,var(--n) - 24)*.075)*var(--u)),7.4rem)}.intro p{font-size:1.6rem}.intro .meta{margin-bottom:.8rem}
 .soft{color:var(--soft)}
 
-.house{height:100%;display:grid;align-content:center;gap:min(1.8rem,3.4vh)}.house h1{font-size:min(5rem,8.4vh)}
-.house .rules{display:grid;gap:min(1.2rem,2.2vh)}.house .rules li{grid-template-columns:4.4rem 1fr;font-size:min(1.75rem,3.4vh);line-height:1.3;max-width:62rem}.house .rules i{font-size:1.5em;line-height:1}
+.house{height:100%;display:grid;align-content:center;gap:min(2.8rem,5.4vh)}.house h1,.over h1{font-size:min(5rem,8.4vh)}
+.house .rules{display:grid;gap:min(1.9rem,3.6vh)}.house .rules li{grid-template-columns:1.6em 1fr;font-size:min(2.6rem,5vh);line-height:1.2}.house .rules i{font-size:1.2em;line-height:1}
 
-.over{height:100%;display:grid;align-content:center}
+.over{height:100%;display:grid;align-content:center;gap:min(3rem,5.4vh)}
 .over ol{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:2.4rem clamp(1.4rem,3.4vw,4.4rem)}
 .over li{animation:show .6s both;animation-delay:calc(.3s + var(--i)*.35s)}.over .dial{width:min(100%,32vh);margin-bottom:1.5rem}.over.two .dial{width:min(100%,15vh);margin-bottom:.8rem}
-.over b{display:block;font-size:2.1rem;line-height:1.12;margin:0 0 .5rem;text-wrap:balance}.over span{font-size:1.35rem;color:var(--soft)}
+.over i{display:block;font-style:normal;font-weight:800;font-size:2.1rem;line-height:1.12;margin-bottom:.2rem;color:var(--gold)}.over b{display:block;font-size:2.1rem;line-height:1.12;margin:0 0 .5rem;text-wrap:balance}.over span{font-size:1.35rem;color:var(--soft)}
 
 .q{height:100%;display:grid;grid-template:minmax(0,1fr) auto/minmax(0,1fr) min(24vw,38vh);gap:1.6rem 3rem}
 .qt,.rev h1{font-weight:600;color:inherit}
@@ -1547,7 +1543,7 @@ body{display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
 
 @media (max-height:480px) and (min-width:761px){   /* a phone on its side */
   #top{min-height:0;padding-top:.8rem}#corner{display:none}#stage{padding-top:.8rem;padding-bottom:.6rem}
-  .house h1{font-size:1.6rem}.house .rules li{grid-template-columns:2.4rem 1fr;font-size:1rem;max-width:none}.house .rules b{display:inline}
+  .house h1,.over h1{font-size:1.6rem}.house,.over{gap:.8rem}.house .rules li{font-size:1.25rem}.over i{font-size:1.1rem;margin:0}
   .score{gap:.6rem}.score>div{display:flex;align-items:baseline;gap:1.4rem}.score h1{flex:none;font-size:1.6rem}#gw{margin:0;min-height:0}.over .dial,.over.two .dial{width:min(100%,24vh);margin-bottom:.5rem}.over b{font-size:1.1rem;margin:0 0 .2rem}.over span{font-size:.95rem}
   .q{grid-template:minmax(0,1fr) auto/minmax(0,1fr) 30vh;gap:.4rem 2rem}.q .qt,.haspic .qt{font-size:1.3rem}.q aside{font-size:1rem}.q aside p{margin-top:.2rem}
   .opts,.haspic .opts{grid-template-columns:1fr 1fr;gap:.2rem 1.6rem;margin-top:.5rem}.opts li,.haspic .opts li{font-size:1.15rem;grid-template-columns:1.8rem 1fr}.type{margin-top:.5rem;font-size:1.1rem}.haspic{gap:0 1.4rem}.haspic .pic{height:38vh}
@@ -1558,7 +1554,7 @@ body{display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
   html{font-size:15px}body{overflow:auto;height:auto;min-height:100%}
   #top{min-height:0;flex-wrap:wrap;gap:.4rem 1rem;padding:1rem 1.2rem 0}#bar #bBack{margin:0}#corner{display:none}
   #stage{padding:1.2rem;overflow:visible}
-  .lobby,.intro,.rev,.final,.q{grid-template:none;height:auto;gap:1.4rem}.house,.over{height:auto}.over ol{grid-template-columns:1fr;gap:1.1rem}.over li{display:grid;grid-template-columns:4.4rem 1fr;gap:1.1rem;align-items:center}.over .dial,.over.two .dial{width:100%;margin:0}.over b{font-size:1.35rem;margin:0 0 .15rem}.house h1{font-size:2.4rem}.house .rules{gap:1.2rem}.house .rules li{grid-template-columns:2.6rem 1fr;font-size:1.25rem}
+  .lobby,.intro,.rev,.final,.q{grid-template:none;height:auto;gap:1.4rem}.house,.over{height:auto}.over ol{grid-template-columns:1fr;gap:1.1rem}.over li{display:grid;grid-template-columns:4.4rem 1fr;gap:1.1rem;align-items:center}.over .dial,.over.two .dial{width:100%;margin:0}.over p{display:grid;grid-template-columns:1.8rem 1fr;align-items:baseline}.over i,.over b{font-size:1.35rem;margin:0}.over span{grid-column:2;font-size:1.1rem}.house h1,.over h1{font-size:2.4rem}.house,.over{gap:1.6rem}.house .rules{gap:1.2rem}.house .rules li{font-size:1.35rem}
   .pod{height:20rem;flex:none}.awards{grid-auto-flow:row}#panel .t{grid-template-columns:repeat(4,auto) 1fr;margin-bottom:.9rem}#panel .t input{grid-column:1/-1}#panel .t .hint{align-self:center;text-align:right}
   .lobby .face{width:min(78vw,340px);margin:auto}.lobby .art{display:none}.side .art{flex:none;height:9rem}.intro>div:first-child{width:50vw;margin:auto}
   .q aside{width:44vw;margin:auto;order:-1}.opts{grid-template-columns:1fr}.haspic{display:block}.haspic .pic,.rev .pic{height:auto;width:100%;margin-bottom:1rem}
@@ -1628,8 +1624,8 @@ function beads(T,nr,fresh){
 const screens={
   lobby(){stage.innerHTML=`<div class="lobby"><div id="lf"></div><div>${treats}<h1>${esc(S.title)}</h1><p class="how">Scan and type your team name.</p><p class="url" id="lu"></p><ul class="chips" id="chips"></ul></div></div>`},
   rules(){stage.innerHTML='<div class="house"><h1>House rules</h1>'+rulesList+'</div>'},
-  overview(){const two=S.rounds>6;stage.innerHTML=`<div class="over${two?' two':''}" style="--n:${two?Math.ceil(S.rounds/2):S.rounds}"><ol>${roundList()}</ol></div>`},
-  intro(){stage.innerHTML=`<div class="intro"><div>${hourClock(12-(S.rounds-1-S.round))}</div><div><p class="meta">Round ${S.round+1}</p><h1 style="--n:${S.roundName.length}">${esc(S.roundName)}</h1>${S.note?`<p class="soft">${esc(S.note)}</p>`:''}</div></div>`},
+  overview(){const two=S.rounds>6;stage.innerHTML=`<div class="over${two?' two':''}" style="--n:${two?Math.ceil(S.rounds/2):S.rounds}"><h1>Round overview</h1><ol>${roundList()}</ol></div>`},
+  intro(){stage.innerHTML=`<div class="intro"><div>${hourClock(12-(S.rounds-1-S.round))}</div><div><p class="meta">Round ${S.round+1}</p><h1 style="--n:${S.roundName.length}">${esc(S.roundName)}</h1></div></div>`},
   q(){
     const q=S.q;lastTick=99;heard=null;
     stage.innerHTML=`<div class="q"><div class="${q.image?'haspic':''}" style="--long:${long(q.text)}">${pic(q)}<div><h1 class="qt">${esc(q.text)}</h1>${
