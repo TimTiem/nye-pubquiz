@@ -91,6 +91,7 @@ PHONES = {}          # phone id -> [team id, last seen]
 ADDRS = []           # [(label, ip)]
 PORT = 8080
 SAVE = ""
+SHIPPED = None       # the questions the app started with, from questions.json
 G = {}
 HOSTED = bool(os.environ.get("PORT"))       # running on a web host instead of a laptop
 PUBLIC = os.environ.get("RENDER_EXTERNAL_URL", "")
@@ -177,8 +178,8 @@ def keep_photo(data, where):
     return "/pic/" + name
 
 
-def number(text):
-    """Read 1907, 1.907, 1,907, 39,4 and 42.2 the way people mean them."""
+def number(text, small=False):
+    """Read 1907, 1.907, 1,907, 39,4 and 42.2 the way people mean them. With small, 2.732 is a price and not 2732."""
     s = re.sub(r"[\s'\u2019_]", "", str(text))
     m = re.search(r"-?\d[\d.,]*", s)
     if not m:
@@ -192,7 +193,7 @@ def number(text):
         s = s.replace(seps[0], "")
     elif seps:
         head, tail = s.split(seps[0])
-        thousands = len(tail) == 3 and 1 <= len(head.lstrip("-")) <= 3 and head.lstrip("-") != "0"
+        thousands = not small and len(tail) == 3 and 1 <= len(head.lstrip("-")) <= 3 and head.lstrip("-") != "0"
         s = head + ("" if thousands else ".") + tail
     try:
         return float(s)
@@ -254,6 +255,7 @@ def fresh(quiz, keep=None):
             "teams": {}, "answers": {}, "marks": {}, "deadline": None, "left": None, "secs": 0,
             "locked": False, "paused": False, "hurried": False, "autoAt": None,
             "times": {}, "spots": {}, "opened": 0, "held": None, "started": None, "gold": {}, "ended": None,
+            "own": False,           # questions loaded by hand from the settings panel
             "settings": keep.get("settings") or {"seconds": 30, "auto": False, "url": "", "sound": True}}
 
 
@@ -667,7 +669,7 @@ def resume(old):
     """Pick a saved game up where it stopped. A running question restarts its clock, paused."""
     G["teams"] = old["teams"]
     if old.get("step"):
-        G.update({k: old[k] for k in ("quiz", "step", "tb", "answers", "marks", "locked", "times", "spots", "started", "gold", "ended")
+        G.update({k: old[k] for k in ("quiz", "step", "tb", "answers", "marks", "locked", "times", "spots", "started", "gold", "ended", "own")
                   if k in old})
         G.update(deadline=None, left=None, paused=False, autoAt=None, hurried=False, opened=time.time(), held=time.time())
         if here()[0] == "q" and not G["locked"]:
@@ -720,7 +722,7 @@ def answer(d):
         if not isinstance(v, int) or not 0 <= v < len(q["options"]):
             raise ValueError("Pick one of the options.")
     elif q["kind"] == "number":
-        v = number(v)
+        v = number(v, abs(q["answer"]) < 10)
         if v is None:
             raise ValueError("Type a number.")
     else:
@@ -750,9 +752,11 @@ def restore(d):
     if old["quiz"].get("dummy") and not G["quiz"].get("dummy"):     # a test game never replaces the real questions
         return {"ok": False}
     old = copy.deepcopy(old)
+    if not old.get("own") and not any((old.get("answers") or {}).values()):
+        old["quiz"] = SHIPPED       # nobody has answered yet, so the questions of a newer version win
     late = {} if WIPED["restored"] else dict(G["teams"])
     G["settings"].update({k: v for k, v in old["settings"].items() if k in G["settings"]})
-    G["quiz"] = old["quiz"]
+    G.update(quiz=old["quiz"], own=bool(old.get("own")))
     if old.get("teams"):
         resume(old)
         have = {plain(t["name"]) for t in G["teams"].values()}
@@ -852,8 +856,8 @@ def host(d):
         bump()
     elif cmd == "restart":
         teams = {} if d.get("clear") else {t: {"name": x["name"], "adj": 0} for t, x in G["teams"].items()}
-        new = fresh(G["quiz"], G)
-        new["teams"] = teams
+        new = fresh(G["quiz"] if G["own"] else SHIPPED, G)
+        new.update(teams=teams, own=G["own"])
         G.clear()
         G.update(new)
         if d.get("clear"):
@@ -862,7 +866,7 @@ def host(d):
     elif cmd == "load":
         if s[0] != "lobby":
             raise ValueError("Start over first, then load new questions.")
-        G["quiz"] = clean_quiz(d.get("quiz"))
+        G.update(quiz=clean_quiz(d.get("quiz")), own=True)
         bump()
         n = sum(len(r["questions"]) for r in G["quiz"]["rounds"])
         return {"ok": True, "msg": "Loaded %d rounds, %d questions." % (len(G["quiz"]["rounds"]), n)}
@@ -1019,7 +1023,7 @@ def read_json(path):
 
 
 def main():
-    global PORT, SAVE, ADDRS
+    global PORT, SAVE, ADDRS, SHIPPED
     ap = argparse.ArgumentParser(description="Live pub quiz for phones on the same Wi-Fi.")
     ap.add_argument("--port", type=int)
     ap.add_argument("--questions")
@@ -1041,6 +1045,7 @@ def main():
             old = read_json(SAVE)
         except (OSError, ValueError):
             old = {}
+    SHIPPED = quiz
     G.update(fresh(quiz, old))
     if old.get("teams"):
         resume(old)
@@ -1832,7 +1837,7 @@ function guard(d){
   if(d.blank&&b&&b.boot!==d.boot&&b.at>d.restored){
     const old=d.now-b.at>6*3600;    /* yesterday's test: keep the questions, not the teams */
     if(!old||!b.game.quiz.dummy){
-      if(!restoring){restoring=true;post('/api/host',{k:K,cmd:'restore',at:b.at,game:old?{quiz:b.game.quiz,settings:b.game.settings,teams:{}}:b.game})
+      if(!restoring){restoring=true;post('/api/host',{k:K,cmd:'restore',at:b.at,game:old?{quiz:b.game.quiz,own:b.game.own,settings:b.game.settings,teams:{}}:b.game})
         .then(()=>{keep.set('backup',{...b,boot:d.boot});if(!old)say('The server restarted. Your game is back.')}).catch(()=>{}).finally(()=>restoring=false)}
       return}
   }
